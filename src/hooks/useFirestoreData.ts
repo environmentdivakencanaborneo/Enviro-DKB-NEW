@@ -2,16 +2,30 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import { useState, useEffect, useRef } from 'react';
+import { useState, useEffect, useRef, useCallback } from 'react';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
+import { db } from '../utils/firebaseAuth';
 import { useAuth } from '../services/authService';
-import { 
+import {
   waterQualityService,
   surfaceWaterService,
   rainfallService,
   nurseryService,
   nurseryStockOutService,
   reclamationService,
+  guaranteeObligationService,
+  reclamationAssessmentService,
   wasteB3Service,
+  wasteStorageRuleService,
+  tpsLocationService,
   documentService,
   environmentalCostService,
   notificationService,
@@ -29,25 +43,44 @@ import {
   standardsService,
   internalThresholdsService,
   properCriteriaService,
+  guaranteeTypesService,
+  reclamationCriteriaService,
+  gwpSetsService,
+  permissionMatrixService,
   pertekSloService,
   reportingCalendarService,
   externalSupervisionService,
   domesticWastewaterService,
   ghgFactorService,
-  ghgActivityService
+  ghgActivityService,
+  DEFAULT_GUARANTEE_TYPES,
+  DEFAULT_RECLAMATION_CRITERIA,
+  DEFAULT_GWP_SETS,
 } from '../services/dbService';
-import { 
+import {
+  get12MonthsCutoffISO,
+  setStandardsCache,
+  setThresholdsCache,
+} from '../services/db/common';
+import { getOfflineCache, setOfflineCache } from '../utils/googleSync';
+import {
   WastewaterData,
-  NurseryStockOut, 
+  NurseryStockOut,
   SurfaceWaterData,
-  RainfallData, 
-  NurseryData, 
-  ReclamationPlan, 
-  ReclamationGuarantee, 
-  WasteIn, 
-  WasteOut, 
-  EnvironmentalDocument, 
-  ComplianceCalendarEvent, 
+  RainfallData,
+  NurseryData,
+  ReclamationPlan,
+  ReclamationGuarantee,
+  GuaranteeTypesMaster,
+  GuaranteeObligation,
+  ReclamationCriteriaMaster,
+  ReclamationAssessment,
+  WasteIn,
+  WasteOut,
+  WasteStorageRule,
+  TpsLocation,
+  EnvironmentalDocument,
+  ComplianceCalendarEvent,
   EnvironmentalCost,
   AlertNotification,
   SolidWasteData,
@@ -69,39 +102,77 @@ import {
   ExternalSupervisionData,
   DomesticWastewaterData,
   GhgEmissionFactorData,
-  GhgActivityData
+  GhgActivityData,
+  GhgGwpSetsMaster,
+  PermissionMatrixMap,
 } from '../types';
 import { DEFAULT_INTERNAL_THRESHOLDS, DEFAULT_PROPER_CRITERIA } from '../data/regulations';
-import { isSuperintendent, effectiveRole } from '../services/permissionService';
+import { isSuperintendent, effectiveRole, isActiveApproved, setCachedPermissionMatrix } from '../services/permissionService';
 import { subscribeFeatureFlags } from '../services/featureFlagService';
+import { compareLatestFirst } from '../utils/dateUtils';
+
+export type OlderDataModuleKey =
+  | 'wastewater'
+  | 'surfacewater'
+  | 'rainfall'
+  | 'domestic_wastewater'
+  | 'air_emission'
+  | 'amd_treatment'
+  | 'ghg_activities'
+  | 'solid_waste'
+  | 'waste_b3';
+
+function mergeByIdDesc<T extends { id: string }>(recent: T[], older: T[]): T[] {
+  const map = new Map<string, T>();
+  for (const r of recent) map.set(r.id, r);
+  for (const o of older) {
+    if (!map.has(o.id)) map.set(o.id, o);
+  }
+  return Array.from(map.values()).sort(compareLatestFirst);
+}
 
 export function useFirestoreData(activeTab: string) {
   const { user, profile } = useAuth();
-  
-  const [wastewater, setWastewater] = useState<WastewaterData[]>([]);
-  const [surfaceWater, setSurfaceWater] = useState<SurfaceWaterData[]>([]);
-  const [rainfall, setRainfall] = useState<RainfallData[]>([]);
-  
+
+  const [wastewaterRecent, setWastewaterRecent] = useState<WastewaterData[]>([]);
+  const [wastewaterOlder, setWastewaterOlder] = useState<WastewaterData[]>([]);
+  const [surfaceWaterRecent, setSurfaceWaterRecent] = useState<SurfaceWaterData[]>([]);
+  const [surfaceWaterOlder, setSurfaceWaterOlder] = useState<SurfaceWaterData[]>([]);
+  const [rainfallRecent, setRainfallRecent] = useState<RainfallData[]>([]);
+  const [rainfallOlder, setRainfallOlder] = useState<RainfallData[]>([]);
+
   const [nursery, setNursery] = useState<NurseryData[]>([]);
   const [nurseryStockOut, setNurseryStockOut] = useState<NurseryStockOut[]>([]);
   const [reclamationPlans, setReclamationPlans] = useState<ReclamationPlan[]>([]);
   const [reclamationGuarantees, setReclamationGuarantees] = useState<ReclamationGuarantee[]>([]);
-  
+  const [guaranteeTypes, setGuaranteeTypes] = useState<GuaranteeTypesMaster>({ ...DEFAULT_GUARANTEE_TYPES });
+  const [guaranteeObligations, setGuaranteeObligations] = useState<GuaranteeObligation[]>([]);
+  const [reclamationCriteria, setReclamationCriteria] = useState<ReclamationCriteriaMaster>({
+    ...DEFAULT_RECLAMATION_CRITERIA,
+  });
+  const [reclamationAssessments, setReclamationAssessments] = useState<ReclamationAssessment[]>([]);
+
   const [wasteIn, setWasteIn] = useState<WasteIn[]>([]);
   const [wasteOut, setWasteOut] = useState<WasteOut[]>([]);
-  
+  const [wasteStorageRules, setWasteStorageRules] = useState<WasteStorageRule[]>([]);
+  const [tpsLocations, setTpsLocations] = useState<TpsLocation[]>([]);
+  const [wasteAllLoaded, setWasteAllLoaded] = useState(false);
+
   const [documents, setDocuments] = useState<EnvironmentalDocument[]>([]);
   const [calendarEvents, setCalendarEvents] = useState<ComplianceCalendarEvent[]>([]);
-  
+
   const [environmentalCosts, setEnvironmentalCosts] = useState<EnvironmentalCost[]>([]);
   const [alerts, setAlerts] = useState<AlertNotification[]>([]);
-  const [solidWaste, setSolidWaste] = useState<SolidWasteData[]>([]);
+  const [solidWasteRecent, setSolidWasteRecent] = useState<SolidWasteData[]>([]);
+  const [solidWasteOlder, setSolidWasteOlder] = useState<SolidWasteData[]>([]);
   const [capaFindings, setCapaFindings] = useState<CapaData[]>([]);
   const [complianceMatrix, setComplianceMatrix] = useState<ComplianceMatrixData[]>([]);
   const [incidents, setIncidents] = useState<IncidentData[]>([]);
   const [regulatory, setRegulatory] = useState<RegulatoryWatchData[]>([]);
-  const [amdTreatments, setAmdTreatments] = useState<AmdTreatmentData[]>([]);
-  const [airEmissions, setAirEmissions] = useState<AirEmissionData[]>([]);
+  const [amdTreatmentsRecent, setAmdTreatmentsRecent] = useState<AmdTreatmentData[]>([]);
+  const [amdTreatmentsOlder, setAmdTreatmentsOlder] = useState<AmdTreatmentData[]>([]);
+  const [airEmissionsRecent, setAirEmissionsRecent] = useState<AirEmissionData[]>([]);
+  const [airEmissionsOlder, setAirEmissionsOlder] = useState<AirEmissionData[]>([]);
   const [topsoilErosions, setTopsoilErosions] = useState<TopsoilErosionData[]>([]);
   const [biodiversity, setBiodiversity] = useState<BiodiversityData[]>([]);
   const [iadlRisks, setIadlRisks] = useState<IadlRiskData[]>([]);
@@ -109,14 +180,30 @@ export function useFirestoreData(activeTab: string) {
   const [standards, setStandards] = useState<EnvironmentalStandard[]>([]);
   const [internalThresholds, setInternalThresholds] = useState<InternalThresholdsConfig>({ ...DEFAULT_INTERNAL_THRESHOLDS });
   const [properCriteria, setProperCriteria] = useState<ProperCriteriaMaster>({ ...DEFAULT_PROPER_CRITERIA });
+  const [permissionMatrix, setPermissionMatrix] = useState<PermissionMatrixMap | null>(null);
 
-  // FASE 3 Collections State
   const [pertekSlo, setPertekSlo] = useState<PertekSloData[]>([]);
   const [reportingCalendar, setReportingCalendar] = useState<ReportingCalendarData[]>([]);
   const [externalSupervisions, setExternalSupervisions] = useState<ExternalSupervisionData[]>([]);
-  const [domesticWastewater, setDomesticWastewater] = useState<DomesticWastewaterData[]>([]);
+  const [domesticWastewaterRecent, setDomesticWastewaterRecent] = useState<DomesticWastewaterData[]>([]);
+  const [domesticWastewaterOlder, setDomesticWastewaterOlder] = useState<DomesticWastewaterData[]>([]);
   const [ghgFactors, setGhgFactors] = useState<GhgEmissionFactorData[]>([]);
-  const [ghgActivities, setGhgActivities] = useState<GhgActivityData[]>([]);
+  const [ghgActivitiesRecent, setGhgActivitiesRecent] = useState<GhgActivityData[]>([]);
+  const [ghgActivitiesOlder, setGhgActivitiesOlder] = useState<GhgActivityData[]>([]);
+  const [gwpSets, setGwpSets] = useState<GhgGwpSetsMaster>({ ...DEFAULT_GWP_SETS });
+
+  const [hasMoreOlder, setHasMoreOlder] = useState<Record<OlderDataModuleKey, boolean>>({
+    wastewater: true,
+    surfacewater: true,
+    rainfall: true,
+    domestic_wastewater: true,
+    air_emission: true,
+    amd_treatment: true,
+    ghg_activities: true,
+    solid_waste: true,
+    waste_b3: true,
+  });
+  const [isLoadingOlder, setIsLoadingOlder] = useState(false);
 
   // Loading States
   const [isLoadingWastewater, setIsLoadingWastewater] = useState(false);
@@ -145,48 +232,62 @@ export function useFirestoreData(activeTab: string) {
   const [isLoadingDomesticWastewater, setIsLoadingDomesticWastewater] = useState(false);
   const [isLoadingGhgInventory, setIsLoadingGhgInventory] = useState(false);
 
-  // Persistent subscriptions ref across tab navigation
   const subscriptionsRef = useRef<Map<string, () => void>>(new Map());
   const confidentialScopeRef = useRef<boolean | null>(null);
 
-  // Cleanup all listeners and reset state on logout
+  const isReadyApprovedMember = Boolean(user && user.emailVerified && isActiveApproved(profile));
+
   useEffect(() => {
-    if (!user || !profile) {
+    if (!isReadyApprovedMember) {
       subscriptionsRef.current.forEach((unsub) => {
         try { unsub(); } catch {}
       });
       subscriptionsRef.current.clear();
       confidentialScopeRef.current = null;
 
-      setWastewater([]); setSurfaceWater([]); setRainfall([]);
-      setNursery([]); setNurseryStockOut([]); setReclamationPlans([]); setReclamationGuarantees([]);
-      setWasteIn([]); setWasteOut([]);
+      setWastewaterRecent([]); setWastewaterOlder([]);
+      setSurfaceWaterRecent([]); setSurfaceWaterOlder([]);
+      setRainfallRecent([]); setRainfallOlder([]);
+      setNursery([]); setNurseryStockOut([]);
+      setReclamationPlans([]); setReclamationGuarantees([]);
+      setGuaranteeTypes({ ...DEFAULT_GUARANTEE_TYPES });
+      setGuaranteeObligations([]);
+      setReclamationCriteria({ ...DEFAULT_RECLAMATION_CRITERIA });
+      setReclamationAssessments([]);
+      setWasteIn([]); setWasteOut([]); setWasteStorageRules([]); setTpsLocations([]);
+      setWasteAllLoaded(false);
       setDocuments([]); setCalendarEvents([]);
-      setEnvironmentalCosts([]); setAlerts([]); setSolidWaste([]);
+      setEnvironmentalCosts([]); setAlerts([]);
+      setSolidWasteRecent([]); setSolidWasteOlder([]);
       setCapaFindings([]); setComplianceMatrix([]); setIncidents([]); setRegulatory([]);
-      setAmdTreatments([]); setAirEmissions([]); setTopsoilErosions([]);
+      setAmdTreatmentsRecent([]); setAmdTreatmentsOlder([]);
+      setAirEmissionsRecent([]); setAirEmissionsOlder([]);
+      setTopsoilErosions([]);
       setBiodiversity([]); setIadlRisks([]); setProperRkab([]);
       setStandards([]);
       setInternalThresholds({ ...DEFAULT_INTERNAL_THRESHOLDS });
       setProperCriteria({ ...DEFAULT_PROPER_CRITERIA });
+      setPermissionMatrix(null);
+      setCachedPermissionMatrix(null);
       setPertekSlo([]); setReportingCalendar([]); setExternalSupervisions([]);
-      setDomesticWastewater([]); setGhgFactors([]); setGhgActivities([]);
+      setDomesticWastewaterRecent([]); setDomesticWastewaterOlder([]);
+      setGhgFactors([]); setGhgActivitiesRecent([]); setGhgActivitiesOlder([]);
+      setGwpSets({ ...DEFAULT_GWP_SETS });
     }
-  }, [user, profile]);
+  }, [isReadyApprovedMember]);
 
-  // Cleanup on unmount
   useEffect(() => {
+    const subs = subscriptionsRef.current;
     return () => {
-      subscriptionsRef.current.forEach((unsub) => {
+      subs.forEach((unsub) => {
         try { unsub(); } catch {}
       });
-      subscriptionsRef.current.clear();
+      subs.clear();
     };
   }, []);
 
-  // Incremental subscription per activeTab: subscribe ONCE and retain during session
   useEffect(() => {
-    if (!user || !profile) return;
+    if (!isReadyApprovedMember || !profile) return;
 
     const canReadConfidential = isSuperintendent(profile) || effectiveRole(profile) === 'Auditor';
     if (confidentialScopeRef.current !== null && confidentialScopeRef.current !== canReadConfidential) {
@@ -207,6 +308,7 @@ export function useFirestoreData(activeTab: string) {
           subscriptionsRef.current.delete('proper_rkab');
         }
         setReclamationGuarantees([]);
+        setGuaranteeObligations([]);
         setEnvironmentalCosts([]);
         setProperRkab([]);
         setIsLoadingCosts(false);
@@ -215,59 +317,71 @@ export function useFirestoreData(activeTab: string) {
     }
     confidentialScopeRef.current = canReadConfidential;
 
-    const needsMonitoring = ['dashboard', 'monitoring', 'standards_master', 'reports', 'evidence'].includes(activeTab);
-    const needsReclamation = ['dashboard', 'reclamation', 'reclamation_guarantee', 'reports', 'executive'].includes(activeTab);
-    const needsWaste = ['dashboard', 'waste', 'reports'].includes(activeTab);
-    const needsSolidWaste = ['dashboard', 'solid_waste', 'reports'].includes(activeTab);
-    const needsDocuments = ['dashboard', 'documents', 'reports', 'executive'].includes(activeTab);
-    const needsCosts = canReadConfidential && ['dashboard', 'costs', 'reports'].includes(activeTab);
-    const needsCapa = ['dashboard', 'findings', 'supervision', 'reports', 'executive'].includes(activeTab);
-    const needsCompliance = ['dashboard', 'compliance_matrix', 'reports', 'executive'].includes(activeTab);
-    const needsIncidents = ['dashboard', 'incidents', 'reports', 'executive'].includes(activeTab);
-    const needsRegulatory = ['dashboard', 'regulatory_watch', 'reports', 'executive'].includes(activeTab);
-    const needsAmd = ['dashboard', 'amd_treatment', 'monitoring', 'reports'].includes(activeTab);
-    const needsAirEmission = ['dashboard', 'air_emission', 'reports'].includes(activeTab);
-    const needsTopsoil = ['dashboard', 'topsoil_erosion', 'reclamation', 'reports'].includes(activeTab);
-    const needsBiodiversity = ['dashboard', 'biodiversity', 'reports'].includes(activeTab);
-    const needsIadl = ['dashboard', 'iadl_risk', 'reports', 'executive'].includes(activeTab);
-    const needsProperRkab = canReadConfidential && ['dashboard', 'proper_rkab', 'reports', 'executive'].includes(activeTab);
-    const needsStandards = ['dashboard', 'monitoring', 'domestic_wastewater', 'standards_master', 'solid_waste', 'reports', 'evidence', 'executive'].includes(activeTab);
-    const needsPertekSlo = ['dashboard', 'pertek_slo', 'reports', 'executive'].includes(activeTab);
-    const needsReportingCalendar = ['dashboard', 'reporting_calendar', 'reports', 'executive'].includes(activeTab);
-    const needsSupervisions = ['dashboard', 'supervision', 'reports', 'executive'].includes(activeTab);
-    const needsDomesticWastewater = ['dashboard', 'domestic_wastewater', 'standards_master', 'reports'].includes(activeTab);
-    const needsGhgInventory = ['dashboard', 'ghg_inventory', 'reports', 'executive'].includes(activeTab);
+    const isOverviewTab = activeTab === 'dashboard' || activeTab === 'executive';
+
+    const syncGroup = (key: string, needed: boolean, attach: () => () => void) => {
+      const existing = subscriptionsRef.current.get(key);
+      if (!needed) {
+        if (existing) {
+          try { existing(); } catch {}
+          subscriptionsRef.current.delete(key);
+        }
+        return;
+      }
+      if (!existing) {
+        subscriptionsRef.current.set(key, attach());
+      }
+    };
+
+    const needsMonitoring = !isOverviewTab && ['monitoring', 'standards_master', 'reports', 'evidence'].includes(activeTab);
+    const needsReclamation = !isOverviewTab && ['reclamation', 'reclamation_guarantee', 'reports'].includes(activeTab);
+    const needsWaste = !isOverviewTab && ['waste', 'reports'].includes(activeTab);
+    const needsSolidWaste = !isOverviewTab && ['solid_waste', 'reports'].includes(activeTab);
+    const needsDocuments = !isOverviewTab && ['documents', 'reports'].includes(activeTab);
+    const needsCosts = !isOverviewTab && canReadConfidential && ['costs', 'reports'].includes(activeTab);
+    const needsCapa = !isOverviewTab && ['findings', 'supervision', 'reports'].includes(activeTab);
+    const needsCompliance = !isOverviewTab && ['compliance_matrix', 'reports'].includes(activeTab);
+    const needsIncidents = !isOverviewTab && ['incidents', 'reports'].includes(activeTab);
+    const needsRegulatory = !isOverviewTab && ['regulatory_watch', 'reports'].includes(activeTab);
+    const needsAmd = !isOverviewTab && ['amd_treatment', 'monitoring', 'reports'].includes(activeTab);
+    const needsAirEmission = !isOverviewTab && ['air_emission', 'reports'].includes(activeTab);
+    const needsTopsoil = !isOverviewTab && ['topsoil_erosion', 'reclamation', 'reports'].includes(activeTab);
+    const needsBiodiversity = !isOverviewTab && ['biodiversity', 'reports'].includes(activeTab);
+    const needsIadl = !isOverviewTab && ['iadl_risk', 'reports'].includes(activeTab);
+    const needsProperRkab = !isOverviewTab && canReadConfidential && ['proper_rkab', 'reports'].includes(activeTab);
+    const needsStandards = !isOverviewTab && ['monitoring', 'domestic_wastewater', 'standards_master', 'solid_waste', 'reports', 'evidence'].includes(activeTab);
+    const needsPertekSlo = !isOverviewTab && ['pertek_slo', 'reports'].includes(activeTab);
+    const needsReportingCalendar = !isOverviewTab && ['reporting_calendar', 'reports'].includes(activeTab);
+    const needsSupervisions = !isOverviewTab && ['supervision', 'reports'].includes(activeTab);
+    const needsDomesticWastewater = !isOverviewTab && ['domestic_wastewater', 'standards_master', 'reports'].includes(activeTab);
+    const needsGhgInventory = !isOverviewTab && ['ghg_inventory', 'reports'].includes(activeTab);
 
     try {
-      if (needsMonitoring && !subscriptionsRef.current.has('monitoring')) {
+      syncGroup('monitoring', needsMonitoring, () => {
         setIsLoadingWastewater(true);
         setIsLoadingSurfaceWater(true);
         setIsLoadingRainfall(true);
-
         const u1 = waterQualityService.subscribe((data) => {
-          setWastewater(data); setIsLoadingWastewater(false);
+          setWastewaterRecent(data); setIsLoadingWastewater(false);
         });
         const u2 = surfaceWaterService.subscribe((data) => {
-          setSurfaceWater(data); setIsLoadingSurfaceWater(false);
+          setSurfaceWaterRecent(data); setIsLoadingSurfaceWater(false);
         });
         const u3 = rainfallService.subscribe((data) => {
-          setRainfall(data); setIsLoadingRainfall(false);
+          setRainfallRecent(data); setIsLoadingRainfall(false);
         });
+        return () => { u1(); u2(); u3(); };
+      });
 
-        subscriptionsRef.current.set('monitoring', () => { u1(); u2(); u3(); });
-      }
-
-      if (needsReclamation && !subscriptionsRef.current.has('reclamation')) {
+      syncGroup('reclamation', needsReclamation, () => {
         setIsLoadingNursery(true);
         setIsLoadingReclamation(true);
-
         const u1 = nurseryStockOutService.subscribe((data) => {
           setNurseryStockOut(data);
         });
         const u2 = nurseryService.subscribe((data) => {
           setNursery(data); setIsLoadingNursery(false);
         });
-
         let plansLoaded = false, guaranteesLoaded = !canReadConfidential;
         const u3 = reclamationService.subscribeAll(
           (plans) => {
@@ -280,11 +394,14 @@ export function useFirestoreData(activeTab: string) {
           },
           { includeGuarantees: canReadConfidential }
         );
+        const u4 = guaranteeTypesService.subscribe((gt) => setGuaranteeTypes(gt));
+        const u5 = canReadConfidential ? guaranteeObligationService.subscribe((ob) => setGuaranteeObligations(ob)) : () => {};
+        const u6 = reclamationCriteriaService.subscribe((rc) => setReclamationCriteria(rc));
+        const u7 = reclamationAssessmentService.subscribe((ra) => setReclamationAssessments(ra));
+        return () => { u1(); u2(); u3(); u4(); u5(); u6(); u7(); };
+      });
 
-        subscriptionsRef.current.set('reclamation', () => { u1(); u2(); u3(); });
-      }
-
-      if (needsWaste && !subscriptionsRef.current.has('waste')) {
+      syncGroup('waste', needsWaste, () => {
         setIsLoadingWaste(true);
         let inLoaded = false, outLoaded = false;
         const u = wasteB3Service.subscribeAll(
@@ -295,15 +412,18 @@ export function useFirestoreData(activeTab: string) {
           (wout) => {
             setWasteOut(wout); outLoaded = true;
             if (inLoaded && outLoaded) setIsLoadingWaste(false);
-          }
+          },
+          { loadAll: wasteAllLoaded }
         );
-        subscriptionsRef.current.set('waste', u);
-      }
+        const uRules = wasteStorageRuleService.subscribe((rules) => setWasteStorageRules(rules));
+        const uTps = tpsLocationService.subscribe((tps) => setTpsLocations(tps));
+        return () => { u(); uRules(); uTps(); };
+      });
 
-      if (needsDocuments && !subscriptionsRef.current.has('documents')) {
+      syncGroup('documents', needsDocuments, () => {
         setIsLoadingDocuments(true);
         let docsLoaded = false, eventsLoaded = false;
-        const u = documentService.subscribeAll(
+        return documentService.subscribeAll(
           (docs) => {
             setDocuments(docs); docsLoaded = true;
             if (docsLoaded && eventsLoaded) setIsLoadingDocuments(false);
@@ -313,98 +433,86 @@ export function useFirestoreData(activeTab: string) {
             if (docsLoaded && eventsLoaded) setIsLoadingDocuments(false);
           }
         );
-        subscriptionsRef.current.set('documents', u);
-      }
+      });
 
-      if (needsCosts && !subscriptionsRef.current.has('costs')) {
+      syncGroup('costs', needsCosts, () => {
         setIsLoadingCosts(true);
-        const u = environmentalCostService.subscribe((data) => {
+        return environmentalCostService.subscribe((data) => {
           setEnvironmentalCosts(data); setIsLoadingCosts(false);
         });
-        subscriptionsRef.current.set('costs', u);
-      }
+      });
 
-      if (needsSolidWaste && !subscriptionsRef.current.has('solid_waste')) {
+      syncGroup('solid_waste', needsSolidWaste, () => {
         setIsLoadingSolidWaste(true);
-        const u = solidWasteService.subscribe((data) => {
-          setSolidWaste(data); setIsLoadingSolidWaste(false);
+        return solidWasteService.subscribe((data) => {
+          setSolidWasteRecent(data); setIsLoadingSolidWaste(false);
         });
-        subscriptionsRef.current.set('solid_waste', u);
-      }
+      });
 
-      if (needsCapa && !subscriptionsRef.current.has('capa')) {
+      syncGroup('capa', needsCapa, () => {
         setIsLoadingCapa(true);
-        const u = capaService.subscribe((data) => {
+        return capaService.subscribe((data) => {
           setCapaFindings(data); setIsLoadingCapa(false);
         });
-        subscriptionsRef.current.set('capa', u);
-      }
+      });
 
-      if (needsCompliance && !subscriptionsRef.current.has('compliance')) {
+      syncGroup('compliance', needsCompliance, () => {
         setIsLoadingCompliance(true);
-        const u = complianceMatrixService.subscribe((data) => {
+        return complianceMatrixService.subscribe((data) => {
           setComplianceMatrix(data); setIsLoadingCompliance(false);
         });
-        subscriptionsRef.current.set('compliance', u);
-      }
+      });
 
-      if (needsIncidents && !subscriptionsRef.current.has('incidents')) {
+      syncGroup('incidents', needsIncidents, () => {
         setIsLoadingIncidents(true);
-        const u = incidentService.subscribe((data) => {
+        return incidentService.subscribe((data) => {
           setIncidents(data); setIsLoadingIncidents(false);
         });
-        subscriptionsRef.current.set('incidents', u);
-      }
+      });
 
-      if (needsRegulatory && !subscriptionsRef.current.has('regulatory')) {
+      syncGroup('regulatory', needsRegulatory, () => {
         setIsLoadingRegulatory(true);
-        const u = regulatoryService.subscribe((data) => {
+        return regulatoryService.subscribe((data) => {
           setRegulatory(data); setIsLoadingRegulatory(false);
         });
-        subscriptionsRef.current.set('regulatory', u);
-      }
+      });
 
-      if (needsAmd && !subscriptionsRef.current.has('amd_treatment')) {
+      syncGroup('amd_treatment', needsAmd, () => {
         setIsLoadingAmd(true);
-        const u = amdTreatmentService.subscribe((data) => {
-          setAmdTreatments(data); setIsLoadingAmd(false);
+        return amdTreatmentService.subscribe((data) => {
+          setAmdTreatmentsRecent(data); setIsLoadingAmd(false);
         });
-        subscriptionsRef.current.set('amd_treatment', u);
-      }
+      });
 
-      if (needsAirEmission && !subscriptionsRef.current.has('air_emission')) {
+      syncGroup('air_emission', needsAirEmission, () => {
         setIsLoadingAirEmission(true);
-        const u = airEmissionService.subscribe((data) => {
-          setAirEmissions(data); setIsLoadingAirEmission(false);
+        return airEmissionService.subscribe((data) => {
+          setAirEmissionsRecent(data); setIsLoadingAirEmission(false);
         });
-        subscriptionsRef.current.set('air_emission', u);
-      }
+      });
 
-      if (needsTopsoil && !subscriptionsRef.current.has('topsoil_erosion')) {
+      syncGroup('topsoil_erosion', needsTopsoil, () => {
         setIsLoadingTopsoil(true);
-        const u = topsoilErosionService.subscribe((data) => {
+        return topsoilErosionService.subscribe((data) => {
           setTopsoilErosions(data); setIsLoadingTopsoil(false);
         });
-        subscriptionsRef.current.set('topsoil_erosion', u);
-      }
+      });
 
-      if (needsBiodiversity && !subscriptionsRef.current.has('biodiversity')) {
+      syncGroup('biodiversity', needsBiodiversity, () => {
         setIsLoadingBiodiversity(true);
-        const u = biodiversityService.subscribe((data) => {
+        return biodiversityService.subscribe((data) => {
           setBiodiversity(data); setIsLoadingBiodiversity(false);
         });
-        subscriptionsRef.current.set('biodiversity', u);
-      }
+      });
 
-      if (needsIadl && !subscriptionsRef.current.has('iadl_risk')) {
+      syncGroup('iadl_risk', needsIadl, () => {
         setIsLoadingIadl(true);
-        const u = iadlRiskService.subscribe((data) => {
+        return iadlRiskService.subscribe((data) => {
           setIadlRisks(data); setIsLoadingIadl(false);
         });
-        subscriptionsRef.current.set('iadl_risk', u);
-      }
+      });
 
-      if (needsProperRkab && !subscriptionsRef.current.has('proper_rkab')) {
+      syncGroup('proper_rkab', needsProperRkab, () => {
         setIsLoadingProperRkab(true);
         const u1 = properRkabService.subscribe((data) => {
           setProperRkab(data); setIsLoadingProperRkab(false);
@@ -412,52 +520,48 @@ export function useFirestoreData(activeTab: string) {
         const u2 = properCriteriaService.subscribe((master) => {
           setProperCriteria(master);
         });
-        subscriptionsRef.current.set('proper_rkab', () => { u1(); u2(); });
-      }
+        return () => { u1(); u2(); };
+      });
 
-      if (needsStandards && !subscriptionsRef.current.has('standards')) {
+      syncGroup('standards', needsStandards, () => {
         const u1 = standardsService.subscribe((data) => {
           setStandards(data);
         });
         const u2 = internalThresholdsService.subscribe((cfg) => {
           setInternalThresholds(cfg);
         });
-        subscriptionsRef.current.set('standards', () => { u1(); u2(); });
-      }
+        return () => { u1(); u2(); };
+      });
 
-      if (needsPertekSlo && !subscriptionsRef.current.has('pertek_slo')) {
+      syncGroup('pertek_slo', needsPertekSlo, () => {
         setIsLoadingPertekSlo(true);
-        const u = pertekSloService.subscribe((data) => {
+        return pertekSloService.subscribe((data) => {
           setPertekSlo(data); setIsLoadingPertekSlo(false);
         });
-        subscriptionsRef.current.set('pertek_slo', u);
-      }
+      });
 
-      if (needsReportingCalendar && !subscriptionsRef.current.has('reporting_calendar')) {
+      syncGroup('reporting_calendar', needsReportingCalendar, () => {
         setIsLoadingReportingCalendar(true);
-        const u = reportingCalendarService.subscribe((data) => {
+        return reportingCalendarService.subscribe((data) => {
           setReportingCalendar(data); setIsLoadingReportingCalendar(false);
         });
-        subscriptionsRef.current.set('reporting_calendar', u);
-      }
+      });
 
-      if (needsSupervisions && !subscriptionsRef.current.has('external_supervisions')) {
+      syncGroup('external_supervisions', needsSupervisions, () => {
         setIsLoadingSupervisions(true);
-        const u = externalSupervisionService.subscribe((data) => {
+        return externalSupervisionService.subscribe((data) => {
           setExternalSupervisions(data); setIsLoadingSupervisions(false);
         });
-        subscriptionsRef.current.set('external_supervisions', u);
-      }
+      });
 
-      if (needsDomesticWastewater && !subscriptionsRef.current.has('domestic_wastewater')) {
+      syncGroup('domestic_wastewater', needsDomesticWastewater, () => {
         setIsLoadingDomesticWastewater(true);
-        const u = domesticWastewaterService.subscribe((data) => {
-          setDomesticWastewater(data); setIsLoadingDomesticWastewater(false);
+        return domesticWastewaterService.subscribe((data) => {
+          setDomesticWastewaterRecent(data); setIsLoadingDomesticWastewater(false);
         });
-        subscriptionsRef.current.set('domestic_wastewater', u);
-      }
+      });
 
-      if (needsGhgInventory && !subscriptionsRef.current.has('ghg_inventory')) {
+      syncGroup('ghg_inventory', needsGhgInventory, () => {
         setIsLoadingGhgInventory(true);
         let fLoaded = false, aLoaded = false;
         const u1 = ghgFactorService.subscribe((data) => {
@@ -465,42 +569,357 @@ export function useFirestoreData(activeTab: string) {
           if (fLoaded && aLoaded) setIsLoadingGhgInventory(false);
         });
         const u2 = ghgActivityService.subscribe((data) => {
-          setGhgActivities(data); aLoaded = true;
+          setGhgActivitiesRecent(data); aLoaded = true;
           if (fLoaded && aLoaded) setIsLoadingGhgInventory(false);
         });
-        subscriptionsRef.current.set('ghg_inventory', () => { u1(); u2(); });
-      }
+        const u3 = gwpSetsService.subscribe((master) => setGwpSets(master));
+        return () => { u1(); u2(); u3(); };
+      });
     } catch (error) {
-      console.error("Gagal mendaftarkan Firestore listeners di hook:", error);
+      console.error('Gagal mendaftarkan Firestore listeners di hook:', error);
     }
-  }, [user, profile, activeTab]);
+
+    // One-time lightweight getDocs summaries for Dashboard & Executive views (avoids ~25 open onSnapshot streams)
+    if (!isOverviewTab) return;
+
+    let cancelled = false;
+    const cutoff = get12MonthsCutoffISO();
+
+    const loadDashboardSummary = async () => {
+      const cachedWw = getOfflineCache<WastewaterData[]>('wastewater', []);
+      if (cachedWw.length > 0) setWastewaterRecent(cachedWw);
+      const cachedSw = getOfflineCache<SurfaceWaterData[]>('surfacewater', []);
+      if (cachedSw.length > 0) setSurfaceWaterRecent(cachedSw);
+      const cachedRf = getOfflineCache<RainfallData[]>('rainfall', []);
+      if (cachedRf.length > 0) setRainfallRecent(cachedRf);
+      const cachedNs = getOfflineCache<NurseryData[]>('nursery', []);
+      if (cachedNs.length > 0) setNursery(cachedNs);
+      const cachedNso = getOfflineCache<NurseryStockOut[]>('nursery_stock_out', []);
+      if (cachedNso.length > 0) setNurseryStockOut(cachedNso);
+      if (canReadConfidential) {
+        const cachedRg = getOfflineCache<ReclamationGuarantee[]>('reclamation_guarantees', []);
+        if (cachedRg.length > 0) setReclamationGuarantees(cachedRg);
+        const cachedCosts = getOfflineCache<EnvironmentalCost[]>('costs', []);
+        if (cachedCosts.length > 0) setEnvironmentalCosts(cachedCosts);
+      }
+      const cachedWin = getOfflineCache<WasteIn[]>('waste_in', []);
+      if (cachedWin.length > 0) setWasteIn(cachedWin);
+      const cachedWout = getOfflineCache<WasteOut[]>('waste_out', []);
+      if (cachedWout.length > 0) setWasteOut(cachedWout);
+      const cachedRules = getOfflineCache<WasteStorageRule[]>('waste_storage_rules', []);
+      if (cachedRules.length > 0) setWasteStorageRules(cachedRules);
+      const cachedSolid = getOfflineCache<SolidWasteData[]>('solid_waste', []);
+      if (cachedSolid.length > 0) setSolidWasteRecent(cachedSolid);
+      const cachedDocs = getOfflineCache<EnvironmentalDocument[]>('documents', []);
+      if (cachedDocs.length > 0) setDocuments(cachedDocs);
+      const cachedEvents = getOfflineCache<ComplianceCalendarEvent[]>('compliance_events', []);
+      if (cachedEvents.length > 0) setCalendarEvents(cachedEvents);
+      const cachedStds = getOfflineCache<EnvironmentalStandard[]>('standards', []);
+      if (cachedStds.length > 0) {
+        setStandardsCache(cachedStds, false);
+        setStandards(cachedStds);
+      }
+      const cachedThresholds = getOfflineCache<InternalThresholdsConfig>('env_thresholds', {
+        ...DEFAULT_INTERNAL_THRESHOLDS,
+      });
+      setThresholdsCache(cachedThresholds);
+      setInternalThresholds(cachedThresholds);
+
+      await Promise.allSettled([
+        getDocs(query(collection(db, 'wastewater'), where('date', '>=', cutoff), orderBy('date', 'desc'))).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as WastewaterData);
+          setOfflineCache('wastewater', items);
+          setWastewaterRecent(items);
+        }),
+        getDocs(query(collection(db, 'surfacewater'), where('date', '>=', cutoff), orderBy('date', 'desc'))).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as SurfaceWaterData);
+          setOfflineCache('surfacewater', items);
+          setSurfaceWaterRecent(items);
+        }),
+        getDocs(query(collection(db, 'rainfall'), where('date', '>=', cutoff), orderBy('date', 'desc'))).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as RainfallData);
+          setOfflineCache('rainfall', items);
+          setRainfallRecent(items);
+        }),
+        getDocs(query(collection(db, 'nursery'), orderBy('dateIn', 'desc'))).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as NurseryData);
+          setOfflineCache('nursery', items);
+          setNursery(items);
+        }),
+        getDocs(query(collection(db, 'nursery_stock_out'), orderBy('tanggal', 'desc'))).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as NurseryStockOut);
+          setOfflineCache('nursery_stock_out', items);
+          setNurseryStockOut(items);
+        }),
+        ...(canReadConfidential
+          ? [
+              getDocs(query(collection(db, 'reclamation'), where('id', '>=', 'RG-'), where('id', '<', 'RG.'))).then((snap) => {
+                if (cancelled) return;
+                const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as ReclamationGuarantee);
+                setOfflineCache('reclamation_guarantees', items);
+                setReclamationGuarantees(items);
+              }),
+              getDocs(query(collection(db, 'costs'), orderBy('year', 'desc'))).then((snap) => {
+                if (cancelled) return;
+                const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as EnvironmentalCost);
+                setOfflineCache('costs', items);
+                setEnvironmentalCosts(items);
+              }),
+            ]
+          : []),
+        getDocs(
+          wasteAllLoaded
+            ? collection(db, 'waste_b3')
+            : query(collection(db, 'waste_b3'), where('dateIn', '>=', cutoff), orderBy('dateIn', 'desc'))
+        ).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs
+            .filter((d) => d.id.startsWith('WI-'))
+            .map((d) => ({ ...d.data(), id: d.id }) as WasteIn);
+          setOfflineCache('waste_in', items);
+          setWasteIn(items);
+        }),
+        getDocs(
+          wasteAllLoaded
+            ? collection(db, 'waste_b3')
+            : query(collection(db, 'waste_b3'), where('dateOut', '>=', cutoff), orderBy('dateOut', 'desc'))
+        ).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs
+            .filter((d) => d.id.startsWith('WO-'))
+            .map((d) => ({ ...d.data(), id: d.id }) as WasteOut);
+          setOfflineCache('waste_out', items);
+          setWasteOut(items);
+        }),
+        getDocs(query(collection(db, 'waste_storage_rules'), orderBy('wasteCode', 'asc'))).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as WasteStorageRule);
+          setOfflineCache('waste_storage_rules', items);
+          setWasteStorageRules(items);
+        }),
+        getDocs(query(collection(db, 'solid_waste'), where('date', '>=', cutoff), orderBy('date', 'desc'))).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as SolidWasteData);
+          setOfflineCache('solid_waste', items);
+          setSolidWasteRecent(items);
+        }),
+        getDocs(collection(db, 'documents')).then((snap) => {
+          if (cancelled) return;
+          const docs = snap.docs
+            .filter((d) => d.id.startsWith('DOC-'))
+            .map((d) => ({ ...d.data(), id: d.id }) as EnvironmentalDocument);
+          const events = snap.docs
+            .filter((d) => d.id.startsWith('EV-'))
+            .map((d) => ({ ...d.data(), id: d.id }) as ComplianceCalendarEvent);
+          setOfflineCache('documents', docs);
+          setOfflineCache('compliance_events', events);
+          setDocuments(docs);
+          setCalendarEvents(events);
+        }),
+        getDocs(query(collection(db, 'standards'), orderBy('media', 'asc'))).then((snap) => {
+          if (cancelled) return;
+          const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as EnvironmentalStandard);
+          setStandardsCache(items, true);
+          setStandards(items);
+        }),
+        getDoc(doc(db, 'app_meta', 'env_thresholds')).then((snap) => {
+          if (cancelled || !snap.exists()) return;
+          const merged = { ...DEFAULT_INTERNAL_THRESHOLDS, ...(snap.data() as Partial<InternalThresholdsConfig>) };
+          setThresholdsCache(merged);
+          setInternalThresholds(merged);
+        }),
+      ]);
+    };
+
+    const loadExecutiveSummary = async () => {
+      const cachedCapa = getOfflineCache<CapaData[]>('capa', []);
+      if (cachedCapa.length > 0) setCapaFindings(cachedCapa);
+      const cachedMatrix = getOfflineCache<ComplianceMatrixData[]>('compliance_matrix', []);
+      if (cachedMatrix.length > 0) setComplianceMatrix(cachedMatrix);
+      const cachedDocs = getOfflineCache<EnvironmentalDocument[]>('documents', []);
+      if (cachedDocs.length > 0) setDocuments(cachedDocs);
+      const cachedIncidents = getOfflineCache<IncidentData[]>('incidents', []);
+      if (cachedIncidents.length > 0) setIncidents(cachedIncidents);
+      if (canReadConfidential) {
+        const cachedRg = getOfflineCache<ReclamationGuarantee[]>('reclamation_guarantees', []);
+        if (cachedRg.length > 0) setReclamationGuarantees(cachedRg);
+      }
+
+      setIsLoadingCapa(cachedCapa.length === 0);
+      setIsLoadingCompliance(cachedMatrix.length === 0);
+      setIsLoadingDocuments(cachedDocs.length === 0);
+      setIsLoadingIncidents(cachedIncidents.length === 0);
+      if (canReadConfidential) setIsLoadingReclamation(false);
+
+      try {
+        await Promise.allSettled([
+          getDocs(query(collection(db, 'capa'), orderBy('createdAt', 'desc'))).then((snap) => {
+            if (cancelled) return;
+            const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as CapaData);
+            setOfflineCache('capa', items);
+            setCapaFindings(items);
+          }),
+          getDocs(query(collection(db, 'compliance_matrix'), orderBy('period', 'desc'))).then((snap) => {
+            if (cancelled) return;
+            const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as ComplianceMatrixData);
+            setOfflineCache('compliance_matrix', items);
+            setComplianceMatrix(items);
+          }),
+          getDocs(collection(db, 'documents')).then((snap) => {
+            if (cancelled) return;
+            const docs = snap.docs
+              .filter((d) => d.id.startsWith('DOC-'))
+              .map((d) => ({ ...d.data(), id: d.id }) as EnvironmentalDocument);
+            const events = snap.docs
+              .filter((d) => d.id.startsWith('EV-'))
+              .map((d) => ({ ...d.data(), id: d.id }) as ComplianceCalendarEvent);
+            setOfflineCache('documents', docs);
+            setOfflineCache('compliance_events', events);
+            setDocuments(docs);
+            setCalendarEvents(events);
+          }),
+          ...(canReadConfidential
+            ? [
+                getDocs(query(collection(db, 'reclamation'), where('id', '>=', 'RG-'), where('id', '<', 'RG.'))).then((snap) => {
+                  if (cancelled) return;
+                  const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as ReclamationGuarantee);
+                  setOfflineCache('reclamation_guarantees', items);
+                  setReclamationGuarantees(items);
+                }),
+              ]
+            : []),
+          getDocs(query(collection(db, 'incidents'), orderBy('date', 'desc'))).then((snap) => {
+            if (cancelled) return;
+            const items = snap.docs.map((d) => ({ ...d.data(), id: d.id }) as IncidentData);
+            setOfflineCache('incidents', items);
+            setIncidents(items);
+          }),
+        ]);
+      } finally {
+        if (!cancelled) {
+          setIsLoadingCapa(false);
+          setIsLoadingCompliance(false);
+          setIsLoadingDocuments(false);
+          setIsLoadingIncidents(false);
+          setIsLoadingReclamation(false);
+        }
+      }
+    };
+
+    if (activeTab === 'dashboard') {
+      void loadDashboardSummary();
+    } else if (activeTab === 'executive') {
+      void loadExecutiveSummary();
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isReadyApprovedMember, profile, activeTab, wasteAllLoaded]);
 
   useEffect(() => {
-    if (!user || !profile) return;
+    if (!isReadyApprovedMember) return;
     setIsLoadingAlerts(true);
     const unsubscribeAlerts = notificationService.subscribe((data) => {
       setAlerts(data);
       setIsLoadingAlerts(false);
     });
     const unsubscribeFlags = subscribeFeatureFlags();
+    const unsubscribePermMatrix = permissionMatrixService.subscribe((matrix) => {
+      setCachedPermissionMatrix(matrix);
+      setPermissionMatrix(matrix);
+    });
     return () => {
       unsubscribeAlerts();
       unsubscribeFlags();
+      unsubscribePermMatrix();
     };
-  }, [user, profile]);
+  }, [isReadyApprovedMember]);
+
+  const wastewater = mergeByIdDesc(wastewaterRecent, wastewaterOlder);
+  const surfaceWater = mergeByIdDesc(surfaceWaterRecent, surfaceWaterOlder);
+  const rainfall = mergeByIdDesc(rainfallRecent, rainfallOlder);
+  const domesticWastewater = mergeByIdDesc(domesticWastewaterRecent, domesticWastewaterOlder);
+  const airEmissions = mergeByIdDesc(airEmissionsRecent, airEmissionsOlder);
+  const amdTreatments = mergeByIdDesc(amdTreatmentsRecent, amdTreatmentsOlder);
+  const ghgActivities = mergeByIdDesc(ghgActivitiesRecent, ghgActivitiesOlder);
+  const solidWaste = mergeByIdDesc(solidWasteRecent, solidWasteOlder);
+
+  const loadOlderData = useCallback(async (moduleKey: OlderDataModuleKey) => {
+    setIsLoadingOlder(true);
+    try {
+      if (moduleKey === 'waste_b3') {
+        const full = await wasteB3Service.fetchAllHistory();
+        setWasteIn(full.wasteIn);
+        setWasteOut(full.wasteOut);
+        setWasteAllLoaded(true);
+        setHasMoreOlder((prev) => ({ ...prev, waste_b3: false }));
+        return;
+      }
+
+      const oldestOf = (arr: Array<{ date?: string }>) => {
+        const dates = arr.map((x) => x.date).filter((d): d is string => Boolean(d)).sort();
+        return dates[0] || new Date().toISOString().slice(0, 10);
+      };
+
+      if (moduleKey === 'wastewater') {
+        const res = await waterQualityService.fetchOlder(oldestOf(wastewater));
+        setWastewaterOlder((prev) => mergeByIdDesc(prev, res.items));
+        setHasMoreOlder((prev) => ({ ...prev, wastewater: res.hasMore }));
+      } else if (moduleKey === 'surfacewater') {
+        const res = await surfaceWaterService.fetchOlder(oldestOf(surfaceWater));
+        setSurfaceWaterOlder((prev) => mergeByIdDesc(prev, res.items));
+        setHasMoreOlder((prev) => ({ ...prev, surfacewater: res.hasMore }));
+      } else if (moduleKey === 'rainfall') {
+        const res = await rainfallService.fetchOlder(oldestOf(rainfall));
+        setRainfallOlder((prev) => mergeByIdDesc(prev, res.items));
+        setHasMoreOlder((prev) => ({ ...prev, rainfall: res.hasMore }));
+      } else if (moduleKey === 'domestic_wastewater') {
+        const res = await domesticWastewaterService.fetchOlder(oldestOf(domesticWastewater));
+        setDomesticWastewaterOlder((prev) => mergeByIdDesc(prev, res.items));
+        setHasMoreOlder((prev) => ({ ...prev, domestic_wastewater: res.hasMore }));
+      } else if (moduleKey === 'air_emission') {
+        const res = await airEmissionService.fetchOlder(oldestOf(airEmissions));
+        setAirEmissionsOlder((prev) => mergeByIdDesc(prev, res.items));
+        setHasMoreOlder((prev) => ({ ...prev, air_emission: res.hasMore }));
+      } else if (moduleKey === 'amd_treatment') {
+        const res = await amdTreatmentService.fetchOlder(oldestOf(amdTreatments));
+        setAmdTreatmentsOlder((prev) => mergeByIdDesc(prev, res.items));
+        setHasMoreOlder((prev) => ({ ...prev, amd_treatment: res.hasMore }));
+      } else if (moduleKey === 'ghg_activities') {
+        const res = await ghgActivityService.fetchOlder(oldestOf(ghgActivities));
+        setGhgActivitiesOlder((prev) => mergeByIdDesc(prev, res.items));
+        setHasMoreOlder((prev) => ({ ...prev, ghg_activities: res.hasMore }));
+      } else if (moduleKey === 'solid_waste') {
+        const res = await solidWasteService.fetchOlder(oldestOf(solidWaste));
+        setSolidWasteOlder((prev) => mergeByIdDesc(prev, res.items));
+        setHasMoreOlder((prev) => ({ ...prev, solid_waste: res.hasMore }));
+      }
+    } finally {
+      setIsLoadingOlder(false);
+    }
+  }, [wastewater, surfaceWater, rainfall, domesticWastewater, airEmissions, amdTreatments, ghgActivities, solidWaste]);
 
   return {
     wastewater, surfaceWater, rainfall, nursery, nurseryStockOut,
     reclamationPlans, reclamationGuarantees,
-    wasteIn, wasteOut, documents, calendarEvents,
+    guaranteeTypes, guaranteeObligations, reclamationCriteria, reclamationAssessments,
+    wasteIn, wasteOut, wasteStorageRules, tpsLocations,
+    documents, calendarEvents,
     environmentalCosts, alerts, solidWaste, capaFindings, complianceMatrix, incidents, regulatory,
     amdTreatments, airEmissions, topsoilErosions, biodiversity, iadlRisks, properRkab,
-    standards, internalThresholds, properCriteria,
-    pertekSlo, reportingCalendar, externalSupervisions, domesticWastewater, ghgFactors, ghgActivities,
+    standards, internalThresholds, properCriteria, permissionMatrix,
+    pertekSlo, reportingCalendar, externalSupervisions, domesticWastewater, ghgFactors, ghgActivities, gwpSets,
+    hasMoreOlder, isLoadingOlder, loadOlderData,
     isLoadingWastewater, isLoadingSurfaceWater, isLoadingRainfall,
     isLoadingNursery, isLoadingReclamation, isLoadingWaste,
     isLoadingDocuments, isLoadingCosts, isLoadingAlerts, isLoadingSolidWaste, isLoadingCapa, isLoadingCompliance, isLoadingIncidents, isLoadingRegulatory,
     isLoadingAmd, isLoadingAirEmission, isLoadingTopsoil, isLoadingBiodiversity, isLoadingIadl, isLoadingProperRkab,
-    isLoadingPertekSlo, isLoadingReportingCalendar, isLoadingSupervisions, isLoadingDomesticWastewater, isLoadingGhgInventory
+    isLoadingPertekSlo, isLoadingReportingCalendar, isLoadingSupervisions, isLoadingDomesticWastewater, isLoadingGhgInventory,
   };
 }

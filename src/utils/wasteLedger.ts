@@ -12,8 +12,11 @@ import {
   WasteInLedgerInfo,
   WasteOutLedgerInfo,
   BatchWarning,
+  WasteStorageRule,
+  TpsLocation,
+  WasteUnit,
 } from '../types';
-import { getTimeMs, daysBetweenLocal } from './dateUtils';
+import { getTimeMs, daysBetweenLocal, todayLocalISO } from './dateUtils';
 import {
   findCatalogCode,
   getMaxStorageDaysForWaste,
@@ -30,6 +33,14 @@ export interface BuildWasteLedgerOptions {
   /** Tanggal potong historis (YYYY-MM-DD); transaksi setelah tanggal ini diabaikan untuk saldo historis */
   asOfDate?: string;
   catalog?: WasteCatalogItem[];
+  wasteStorageRules?: WasteStorageRule[];
+}
+
+function shiftDateDays(dateStr: string, deltaDays: number): string {
+  const [y, m, d] = dateStr.split('-').map(Number);
+  if (!y || !m || !d) return dateStr;
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
 }
 
 function diffDaysBetweenDates(fromDateStr: string, toDateStr?: string): number {
@@ -44,11 +55,172 @@ function diffDaysBetweenDates(fromDateStr: string, toDateStr?: string): number {
   return Math.max(0, Math.floor((end - start) / 86_400_000));
 }
 
+export function resolveWasteStorageRule(
+  wasteType: string,
+  code: string | undefined,
+  catalog: WasteCatalogItem[],
+  wasteStorageRules?: WasteStorageRule[]
+): {
+  maxStorageDays: number;
+  storageBasis: string;
+  verificationStatus: 'Terverifikasi' | 'PERLU VERIFIKASI';
+} {
+  const fallback = getMaxStorageDaysForWaste(wasteType, code, catalog);
+  if (!wasteStorageRules || wasteStorageRules.length === 0) {
+    return fallback;
+  }
+
+  const normCode = (code || '').trim().toLowerCase();
+  const normType = (wasteType || '').trim().toLowerCase();
+
+  // Cari kecocokan nama + kode terlebih dahulu (penting untuk kode ganda seperti B109d), lalu kode saja
+  const rule =
+    wasteStorageRules.find(
+      (r) =>
+        normCode &&
+        r.wasteCode.trim().toLowerCase() === normCode &&
+        r.wasteName.trim().toLowerCase() === normType
+    ) ||
+    wasteStorageRules.find(
+      (r) => normCode && r.wasteCode.trim().toLowerCase() === normCode
+    ) ||
+    wasteStorageRules.find(
+      (r) => normType && r.wasteName.trim().toLowerCase() === normType
+    );
+
+  if (!rule) {
+    return fallback;
+  }
+
+  const isVerified =
+    rule.verificationStatus === 'Terverifikasi' &&
+    typeof rule.maxStorageDays === 'number' &&
+    Number.isFinite(rule.maxStorageDays) &&
+    rule.maxStorageDays > 0;
+
+  if (isVerified) {
+    const rintekSuffix = rule.rintekNo ? ` (Rintek: ${rule.rintekNo})` : '';
+    return {
+      maxStorageDays: rule.maxStorageDays as number,
+      storageBasis: `${rule.legalBasis} · ${rule.generationBand}${rintekSuffix}`,
+      verificationStatus: 'Terverifikasi',
+    };
+  }
+
+  return {
+    maxStorageDays:
+      typeof rule.maxStorageDays === 'number' && rule.maxStorageDays > 0
+        ? rule.maxStorageDays
+        : fallback.maxStorageDays,
+    storageBasis: `${rule.legalBasis || fallback.storageBasis} (${rule.generationBand}) — menunggu verifikasi`,
+    verificationStatus: 'PERLU VERIFIKASI',
+  };
+}
+
+/**
+ * Menghitung rata-rata timbulan harian 30 hari terakhir per kode limbah (kg/hari untuk satuan kg).
+ * Hanya sebagai informasi pendukung pemilihan generationBand (>= 50 kg/hari atau < 50 kg/hari).
+ */
+export function compute30DayAvgDailyByWasteCode(
+  wasteIn: WasteIn[],
+  asOfDate?: string
+): Record<string, { code: string; total30dKg: number; avgDailyKg: number; batchCount: number }> {
+  const refDate = (asOfDate && asOfDate.trim()) || todayLocalISO();
+  const windowStart = shiftDateDays(refDate, -29);
+  const acc: Record<string, { code: string; total30dKg: number; batchCount: number }> = {};
+
+  for (const item of wasteIn) {
+    const unit = item.unit || 'kg';
+    if (unit !== 'kg') continue; // Jangan mencampur m3/drum/liter ke perhitungan kg/hari
+    const effectiveDate = (item.generatedDate && item.generatedDate.trim()) || item.dateIn;
+    if (!effectiveDate || effectiveDate < windowStart || effectiveDate > refDate) continue;
+    const codeKey = (item.code || findCatalogCode(item.wasteType) || item.wasteType || 'N/A').trim();
+    if (!acc[codeKey]) {
+      acc[codeKey] = { code: codeKey, total30dKg: 0, batchCount: 0 };
+    }
+    acc[codeKey].total30dKg = round3(acc[codeKey].total30dKg + (Number(item.weightKg) || 0));
+    acc[codeKey].batchCount += 1;
+  }
+
+  const result: Record<string, { code: string; total30dKg: number; avgDailyKg: number; batchCount: number }> = {};
+  for (const [k, v] of Object.entries(acc)) {
+    result[k] = {
+      code: v.code,
+      total30dKg: v.total30dKg,
+      avgDailyKg: round3(v.total30dKg / 30),
+      batchCount: v.batchCount,
+    };
+  }
+  return result;
+}
+
+export interface TpsUtilizationItem {
+  tpsId: string;
+  tpsName: string;
+  rintekNo: string;
+  unit: WasteUnit;
+  capacity: number | null;
+  usedAmount: number;
+  remainingCapacity: number | null;
+  utilizationPct: number | null;
+  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
+  mismatchedUnits: { unit: WasteUnit; amount: number }[];
+}
+
+/**
+ * Menghitung utilisasi kapasitas per TPS hanya dalam satuan yang sama (tanpa konversi antar kg/m3/drum/liter).
+ */
+export function computeTpsUtilizationByUnit(
+  wasteIn: WasteIn[],
+  ledger: WasteLedgerResult,
+  tpsLocations: TpsLocation[],
+  asOfDate?: string
+): TpsUtilizationItem[] {
+  const scopedIn = asOfDate
+    ? wasteIn.filter((w) => !w.dateIn || w.dateIn <= asOfDate)
+    : wasteIn;
+
+  return tpsLocations.map((tps) => {
+    const normTps = tps.name.trim().toLowerCase();
+    let usedSameUnit = 0;
+    const otherUnits = new Map<WasteUnit, number>();
+
+    for (const batch of scopedIn) {
+      if ((batch.tpsLocation || '').trim().toLowerCase() !== normTps) continue;
+      const remaining = ledger.inById[batch.id]?.weightRemaining ?? 0;
+      if (remaining <= 0) continue;
+      const batchUnit: WasteUnit = batch.unit || 'kg';
+      if (batchUnit === tps.unit) {
+        usedSameUnit = round3(usedSameUnit + remaining);
+      } else {
+        otherUnits.set(batchUnit, round3((otherUnits.get(batchUnit) || 0) + remaining));
+      }
+    }
+
+    const cap = typeof tps.capacity === 'number' && Number.isFinite(tps.capacity) && tps.capacity > 0
+      ? tps.capacity
+      : null;
+
+    return {
+      tpsId: tps.id,
+      tpsName: tps.name,
+      rintekNo: tps.rintekNo || '-',
+      unit: tps.unit,
+      capacity: cap,
+      usedAmount: usedSameUnit,
+      remainingCapacity: cap !== null ? round3(Math.max(0, cap - usedSameUnit)) : null,
+      utilizationPct: cap !== null ? round3((usedSameUnit / cap) * 100) : null,
+      verificationStatus: tps.verificationStatus,
+      mismatchedUnits: Array.from(otherUnits.entries()).map(([u, amount]) => ({ unit: u, amount })),
+    };
+  });
+}
+
 /**
  * Membangun ledger inventaris limbah B3 FIFO murni (pure function tanpa side effect).
- * - Menggunakan masa simpan spesifik per jenis limbah (90 / 180 / 365 hari) dari katalog.
- * - Mendukung filter tanggal potong `asOfDate` sehingga transaksi masuk/keluar setelah `asOfDate`
- *   tidak mengotori saldo dan umur simpan historis.
+ * - Menggunakan masa simpan dari `waste_storage_rules` terverifikasi, atau fallback ke katalog lama (`PERLU VERIFIKASI`).
+ * - Menghitung umur simpan dari `generatedDate` bila tersedia, atau jatuh ke `dateIn` dengan penanda `ageOrigin: 'dateInFallback'`.
+ * - Mendukung filter tanggal potong `asOfDate`.
  */
 export function buildWasteLedger(
   wasteIn: WasteIn[],
@@ -57,6 +229,7 @@ export function buildWasteLedger(
 ): WasteLedgerResult {
   const asOfDate = options?.asOfDate;
   const catalog = options?.catalog ?? wasteB3Catalog;
+  const wasteStorageRules = options?.wasteStorageRules;
   const inById: Record<string, WasteInLedgerInfo> = {};
   const outById: Record<string, WasteOutLedgerInfo> = {};
   let hasInconsistency = false;
@@ -67,6 +240,8 @@ export function buildWasteLedger(
   const scopedOut = asOfDate
     ? wasteOut.filter((w) => !w.dateOut || w.dateOut <= asOfDate)
     : wasteOut;
+
+  const avg30ByCode = compute30DayAvgDailyByWasteCode(scopedIn, asOfDate);
 
   const wasteTypeSet = new Set<string>();
   scopedIn.forEach((item) => {
@@ -103,7 +278,8 @@ export function buildWasteLedger(
       });
 
     const code = inputs[0]?.code || findCatalogCode(type);
-    const storageRule = getMaxStorageDaysForWaste(type, code, catalog);
+    const primaryUnit: WasteUnit = inputs[0]?.unit || outputs[0]?.unit || 'kg';
+    const storageRule = resolveWasteStorageRule(type, code, catalog, wasteStorageRules);
 
     const remainingMap: Record<string, number> = {};
     const usedMap: Record<string, number> = {};
@@ -161,20 +337,26 @@ export function buildWasteLedger(
         status = 'Tersedia';
       }
 
+      const hasGeneratedDate = Boolean(batch.generatedDate && batch.generatedDate.trim());
+      const ageOrigin: 'generatedDate' | 'dateInFallback' = hasGeneratedDate ? 'generatedDate' : 'dateInFallback';
+      const ageStartDate = hasGeneratedDate ? (batch.generatedDate as string).trim() : batch.dateIn;
+
       let daysInTps = 0;
       let daysRemaining = storageRule.maxStorageDays;
       if (weightRemaining > 0) {
-        daysInTps = diffDaysBetweenDates(batch.dateIn, asOfDate);
+        daysInTps = diffDaysBetweenDates(ageStartDate, asOfDate);
         daysRemaining = storageRule.maxStorageDays - daysInTps;
       }
 
       inById[batch.id] = {
         weightUsed,
         weightRemaining,
+        unit: batch.unit || 'kg',
         status,
         daysInTps,
         daysRemaining,
         maxStorageDays: storageRule.maxStorageDays,
+        ageOrigin,
         verificationStatus: storageRule.verificationStatus,
       };
     }
@@ -195,7 +377,7 @@ export function buildWasteLedger(
     if (activeBatches.length > 0) {
       const oldestActive = activeBatches[0];
       earliestDateIn = oldestActive.dateIn;
-      maxDaysInTps = inById[oldestActive.id]?.daysInTps || 0;
+      maxDaysInTps = activeBatches.reduce((maxD, b) => Math.max(maxD, inById[b.id]?.daysInTps || 0), 0);
 
       activeBatches.forEach((b) => {
         const info = inById[b.id];
@@ -205,6 +387,8 @@ export function buildWasteLedger(
           daysRemaining: info?.daysRemaining ?? storageRule.maxStorageDays,
           maxStorageDays: storageRule.maxStorageDays,
           entryDate: b.dateIn,
+          generatedDate: b.generatedDate,
+          ageOrigin: info?.ageOrigin,
           verificationStatus: storageRule.verificationStatus,
         });
       });
@@ -219,12 +403,14 @@ export function buildWasteLedger(
     stocks.push({
       wasteType: type,
       code,
+      unit: primaryUnit,
       totalIn,
       totalOut,
       currentStock,
       earliestDateIn,
       daysInTps: currentStock > 0 ? maxDaysInTps : 0,
       maxStorageDays: storageRule.maxStorageDays,
+      avgDaily30d: avg30ByCode[code]?.avgDailyKg ?? 0,
       storageBasis: storageRule.storageBasis,
       verificationStatus: storageRule.verificationStatus,
       batchWarnings,

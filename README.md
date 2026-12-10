@@ -1,8 +1,8 @@
-# DEM — Diva Enviro Monitor (v3.0.0)
+# DEM — Diva Enviro Monitor (v3.3.0)
 
 Sistem Manajemen Lingkungan & Kepatuhan Pertambangan Batubara Terintegrasi untuk **PT Diva Kencana Borneo (PT DKB)**, Kalimantan Timur.
 
-Dibangun dengan **React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4 (tema *Neon Mining Ops*)**, serta **Firebase Authentication & Cloud Firestore** dengan aturan keamanan ABAC (*Attribute-Based Access Control*) Revisi 06, *offline cache* terisolasi UID dengan TTL, evaluasi kepatuhan 5-status tanpa koersi nol, enkripsi backup AES-256-GCM, ekspor Excel (`exceljs`), verifikasi QR publik, dan pencadangan Google Drive.
+Dibangun dengan **React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4 (tema *Neon Mining Ops*)**, serta **Firebase Authentication, Cloud Firestore (Rules Revisi 09), Firebase Storage (`storage.rules`), & Cloud Functions Gen 2**, dengan paginasi histori 12 bulan, *offline cache* terisolasi UID dengan TTL, evaluasi kepatuhan 5-status tanpa koersi nol, enkripsi backup AES-256-GCM, ekspor Excel (`exceljs` *lazy-loaded*), verifikasi QR publik, dan pencadangan Google Drive.
 
 ---
 
@@ -129,16 +129,24 @@ npm install
 # 2. Jalankan server dev (port 3000)
 npm run dev
 
-# 3. Pemeriksaan tipe TypeScript & lint
+# 3. Pemeriksaan tipe TypeScript & kualitas kode ESLint (zero warnings)
 npm run lint
-# atau:
-npx tsc --noEmit
+npm run lint:code
 
-# 4. Pengujian otomatis (unit, FIFO limbah B3, GRK, enkripsi backup, validasi, invarian rules)
+# 4. Build produksi
+npm run build
+```
+
+### Menjalankan Test
+```bash
+# 1. Uji unit & integrasi domain (evaluasi air, LB3 FIFO, GRK, backup AES-256-GCM, validasi, RBAC)
 npx tsx --test tests/*.test.ts
 
-# 5. Build produksi
-npm run build
+# 2. Instalasi, build & pengujian Cloud Functions v2
+npm --prefix functions ci && npm --prefix functions run build && npm --prefix functions test
+
+# 3. Uji Firestore Security Rules dengan Firebase Emulator (memerlukan Firebase CLI & Java JDK)
+npm run test:rules
 ```
 
 ### Arsitektur Evaluasi, Enkripsi Cadangan & Ketergantungan Backend (Remediasi Audit v3.1.0)

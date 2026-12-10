@@ -547,7 +547,7 @@ export default function EnvironmentalCostsView({
                 style={{ width: `${Math.min(100, overallPercentage)}%` }}
               />
             </div>
-            <div className="flex justify-between items-center text-[9px] text-text-mid font-mono tabular-nums mt-1">
+            <div className="flex justify-between items-center text-[10.5px] text-text-mid font-mono tabular-nums mt-1">
               <span>SISA ALOKASI TERPAKAI</span>
               <span className={overallBudgetPlanned < overallBudgetRealized ? 'text-neon-red font-semibold' : 'text-neon-green font-semibold'}>
                 {overallBudgetPlanned >= overallBudgetRealized 
@@ -697,12 +697,12 @@ export default function EnvironmentalCostsView({
                           <span className="font-bold text-text-hi">{c.period}</span>
                           <span className="text-text-mid ml-1">({c.year})</span>
                           {c.budgetCode && (
-                            <span className="block text-[9.5px] text-neon-cyan font-semibold mt-0.5">{c.budgetCode}</span>
+                            <span className="block text-[10.5px] text-neon-cyan font-semibold mt-0.5">{c.budgetCode}</span>
                           )}
                         </td>
                         <td className="py-2.5 px-3">
                           <p className="font-semibold text-text-hi">{c.category}</p>
-                          <p className="text-[9.5px] text-text-low">PIC: {c.officer}</p>
+                          <p className="text-[10.5px] text-text-low">PIC: {c.officer}</p>
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap font-mono tabular-nums">
                           <p className="text-neon-violet">O: {formatCurrency(c.plannedOpex)}</p>

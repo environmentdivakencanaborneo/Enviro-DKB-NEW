@@ -89,11 +89,14 @@
     },
     "WastewaterPhoto": {
       "title": "Sampling Photo Evidence",
-      "description": "Compressed field sampling photo evidence stored separately",
+      "description": "Compressed field sampling photo evidence stored in Firebase Storage with SHA-256 hash",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
         "wastewaterId": { "type": "string" },
+        "storagePath": { "type": "string" },
+        "downloadUrl": { "type": "string" },
+        "sha256": { "type": "string" },
         "dataUrl": { "type": "string" },
         "mimeType": { "type": "string", "enum": ["image/jpeg"] },
         "width": { "type": "number" },
@@ -102,7 +105,7 @@
         "takenAt": { "type": "string" },
         "createdBy": { "type": "string" }
       },
-      "required": ["id", "wastewaterId", "dataUrl", "mimeType", "width", "height", "sizeBytes", "takenAt", "createdBy"]
+      "required": ["id", "wastewaterId", "mimeType", "width", "height", "sizeBytes", "takenAt", "createdBy"]
     },
     "EvidenceReport": {
       "title": "Evidence Report Document",
@@ -212,7 +215,7 @@
         "id": { "type": "string" },
         "guaranteeNo": { "type": "string" },
         "periodYear": { "type": "number" },
-        "guaranteeType": { "type": "string", "enum": ["Bank Guarantee", "Time Deposit", "Environmental Bond"] },
+        "guaranteeType": { "type": "string" },
         "bankType": { "type": "string", "enum": ["Bank Pemerintah", "Lainnya"] },
         "guaranteeCategory": { "type": "string", "enum": ["Jaminan Reklamasi", "Jaminan Pascatambang"] },
         "value": { "type": "number" },
@@ -220,7 +223,11 @@
         "issuedDate": { "type": "string", "format": "date" },
         "dueDate": { "type": "string", "format": "date" },
         "status": { "type": "string", "enum": ["Active", "Renewal Needed", "Claimed", "Released"] },
-        "docUrl": { "type": "string" }
+        "docUrl": { "type": "string" },
+        "releaseRequestedAt": { "type": "string", "format": "date" },
+        "releaseApprovedAmount": { "type": "number" },
+        "releaseApprovedAt": { "type": "string", "format": "date" },
+        "releaseDocNo": { "type": "string" }
       },
       "required": ["id", "guaranteeNo", "guaranteeType", "value", "issuingInstitution", "issuedDate", "dueDate", "status"]
     },
@@ -231,9 +238,11 @@
       "properties": {
         "id": { "type": "string" },
         "dateIn": { "type": "string", "format": "date" },
+        "generatedDate": { "type": "string", "format": "date" },
         "wasteType": { "type": "string" },
         "source": { "type": "string" },
         "weightKg": { "type": "number" },
+        "unit": { "type": "string", "enum": ["kg", "m3", "drum", "liter"] },
         "characteristic": { "type": "string", "enum": ["Flammable", "Toxic", "Corrosive", "Reactive", "Infectious"] },
         "code": { "type": "string" },
         "tpsLocation": { "type": "string" },
@@ -251,6 +260,7 @@
         "dateOut": { "type": "string", "format": "date" },
         "wasteType": { "type": "string" },
         "weightKg": { "type": "number" },
+        "unit": { "type": "string", "enum": ["kg", "m3", "drum", "liter"] },
         "destination": { "type": "string" },
         "transporter": { "type": "string" },
         "manifestNo": { "type": "string" },
@@ -607,7 +617,7 @@
     },
     "GhgEmissionFactor": {
       "title": "GHG Emission Factor Master",
-      "description": "Faktor emisi GRK yang dikelola pengguna beserta sumber referensi & GWP",
+      "description": "Faktor emisi GRK multi-gas (CO2, CH4, N2O) dan GWP set yang dikelola Superintendent",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -615,6 +625,11 @@
         "factorName": { "type": "string" },
         "unit": { "type": "string" },
         "factorKgCo2ePerUnit": { "type": "number" },
+        "co2KgPerUnit": { "type": ["number", "null"] },
+        "ch4KgPerUnit": { "type": ["number", "null"] },
+        "n2oKgPerUnit": { "type": ["number", "null"] },
+        "gwpSet": { "type": "string", "enum": ["IPCC_AR5", "IPCC_AR6", "CUSTOM"] },
+        "factorSource": { "type": "string" },
         "gasScope": { "type": "string" },
         "referenceSource": { "type": "string" },
         "effectiveYear": { "type": "number" },
@@ -625,7 +640,7 @@
     },
     "GhgActivity": {
       "title": "GHG Emission Activity Log",
-      "description": "Log aktivitas sumber emisi GRK dengan snapshot faktor historis (Perpres 110/2025 & Permen LH/BPLH 7/2026)",
+      "description": "Log aktivitas sumber emisi GRK dengan snapshot faktor historis & rincian CO2/CH4/N2O",
       "type": "object",
       "properties": {
         "id": { "type": "string" },
@@ -635,11 +650,88 @@
         "activityCategory": { "type": "string" },
         "quantity": { "type": "number" },
         "emissionsTco2e": { "type": ["number", "null"] },
+        "co2Kg": { "type": ["number", "null"] },
+        "ch4Kg": { "type": ["number", "null"] },
+        "n2oKg": { "type": ["number", "null"] },
+        "co2eFromCo2T": { "type": ["number", "null"] },
+        "co2eFromCh4T": { "type": ["number", "null"] },
+        "co2eFromN2oT": { "type": ["number", "null"] },
         "calculationStatus": { "type": "string", "enum": ["TERHITUNG", "BELUM TERHITUNG", "PERLU VERIFIKASI"] },
         "calculationNote": { "type": "string" },
-        "gwpSnapshot": { "type": "string" }
+        "gwpSnapshot": { "type": "string" },
+        "gwpSetSnapshot": { "type": "object" }
       },
       "required": ["id", "date", "reportingYear", "monthPeriod", "activityCategory", "quantity", "emissionsTco2e"]
+    },
+    "WasteStorageRule": {
+      "title": "Hazardous Waste Storage Rule Master",
+      "description": "Aturan masa simpan Limbah B3 per kode & band timbulan (Superintendent+)",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "wasteCode": { "type": "string" },
+        "wasteName": { "type": "string" },
+        "category": { "type": "string", "enum": ["Kategori 1", "Kategori 2"] },
+        "sourceType": { "type": "string" },
+        "generationBand": { "type": "string", "enum": [">= 50 kg/hari", "< 50 kg/hari"] },
+        "maxStorageDays": { "type": ["number", "null"] },
+        "legalBasis": { "type": "string" },
+        "rintekNo": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["Terverifikasi", "Perlu verifikasi"] }
+      },
+      "required": ["id", "wasteCode", "wasteName", "category", "sourceType", "generationBand", "maxStorageDays", "legalBasis", "verificationStatus"]
+    },
+    "TpsLocation": {
+      "title": "TPS LB3 Location & Capacity Master",
+      "description": "Master lokasi TPS Limbah B3 beserta nomor Rintek, kapasitas (nullable), dan satuan",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "name": { "type": "string" },
+        "rintekNo": { "type": "string" },
+        "capacity": { "type": ["number", "null"] },
+        "unit": { "type": "string", "enum": ["kg", "m3", "drum", "liter"] },
+        "verificationStatus": { "type": "string", "enum": ["Terverifikasi", "Perlu verifikasi"] }
+      },
+      "required": ["id", "name", "capacity", "unit", "verificationStatus"]
+    },
+    "GuaranteeObligation": {
+      "title": "Reclamation Guarantee Obligation",
+      "description": "Kewajiban penempatan jaminan reklamasi & pascatambang tahunan berdasarkan SK ESDM",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "year": { "type": "number" },
+        "category": { "type": "string", "enum": ["Jaminan Reklamasi", "Jaminan Pascatambang"] },
+        "requiredAmount": { "type": "number" },
+        "decreeNo": { "type": "string" },
+        "decreeDate": { "type": "string" },
+        "verificationStatus": { "type": "string", "enum": ["Terverifikasi", "Perlu verifikasi"] }
+      },
+      "required": ["id", "year", "category", "requiredAmount", "decreeNo", "verificationStatus"]
+    },
+    "ReclamationAssessment": {
+      "title": "Reclamation Success Assessment",
+      "description": "Penilaian keberhasilan reklamasi berbasis bobot kriteria master dan kepadatan tanam",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "planId": { "type": "string" },
+        "blockName": { "type": "string" },
+        "assessmentDate": { "type": "string", "format": "date" },
+        "assessor": { "type": "string" },
+        "areaHa": { "type": "number" },
+        "plantedCount": { "type": "number" },
+        "aliveCount": { "type": "number" },
+        "survivalPct": { "type": ["number", "null"] },
+        "densityPerHa": { "type": ["number", "null"] },
+        "criteriaScores": { "type": "array" },
+        "totalWeightedScore": { "type": ["number", "null"] },
+        "evaluationStatus": { "type": "string", "enum": ["DINILAI", "BELUM DIEVALUASI"] },
+        "status": { "type": "string", "enum": ["Draft", "Final"] },
+        "evidenceUrl": { "type": ["string", "null"] }
+      },
+      "required": ["id", "blockName", "assessmentDate", "assessor", "areaHa", "plantedCount", "aliveCount", "survivalPct", "densityPerHa", "criteriaScores", "totalWeightedScore", "evaluationStatus"]
     }
   },
   "firestore": {
@@ -758,6 +850,22 @@
     "ghg_activities/{docId}": {
       "schema": "GhgActivity",
       "description": "GHG activity logs and calculated tCO2e inventory"
+    },
+    "waste_storage_rules/{docId}": {
+      "schema": "WasteStorageRule",
+      "description": "Master rules for B3 hazardous waste storage duration limits"
+    },
+    "tps_locations/{docId}": {
+      "schema": "TpsLocation",
+      "description": "Master TPS B3 facility names, Rintek permit numbers, and capacities"
+    },
+    "guarantee_obligations/{docId}": {
+      "schema": "GuaranteeObligation",
+      "description": "Annual SK obligations for Jamrek and JamPT placement reconciliation"
+    },
+    "reclamation_assessments/{docId}": {
+      "schema": "ReclamationAssessment",
+      "description": "Reclamation field success assessments linked to criteria master"
     }
   }
 }

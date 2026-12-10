@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useMemo } from 'react';
-import ModalPortal from './ModalPortal';
+import Modal from './Modal';
 import { 
   ResponsiveContainer, 
   LineChart, 
@@ -23,8 +23,8 @@ import {
 import { SolidWasteData } from '../types';
 import { SOLID_WASTE_SOURCES, formatWasteSource } from '../constants/wasteSources';
 import { todayLocalISO } from '../utils/dateUtils';
+import { triggerToast } from '../utils/errorHandler';
 import { 
-  Plus, 
   Search, 
   Trash2, 
   Leaf, 
@@ -56,6 +56,9 @@ interface SolidWasteViewProps {
   onUpdate?: (id: string, item: any) => Promise<any>;
   onDelete: (id: string) => Promise<void>;
   targetPct?: number;
+  hasMoreOlder?: boolean;
+  isLoadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 
 export default function SolidWasteView({
@@ -63,7 +66,10 @@ export default function SolidWasteView({
   onAdd,
   onUpdate,
   onDelete,
-  targetPct = 30
+  targetPct = 30,
+  hasMoreOlder = true,
+  isLoadingOlder = false,
+  onLoadOlder,
 }: SolidWasteViewProps) {
   const [showForm, setShowForm] = useState(false);
   const [formType, setFormType] = useState<'generation' | 'processing'>('generation');
@@ -116,15 +122,6 @@ export default function SolidWasteView({
   };
 
   const sourcesList = SOLID_WASTE_SOURCES;
-
-  // Map of colors for pie chart characterization
-  const COLORS = {
-    organic: NEON_CHART.green,
-    inorganic: NEON_CHART.cyan,
-    residue: NEON_CHART.red,
-    composted: NEON_CHART.violet,
-    recycled: NEON_CHART.amber
-  };
 
   // Filter & Search Logic
   const filteredList = useMemo(() => {
@@ -221,9 +218,9 @@ export default function SolidWasteView({
 
   const pieData = useMemo(() => {
     return [
-      { name: 'Organik (Sisa Makanan/Daun)', value: stats.totalOrganic, color: COLORS.organic },
-      { name: 'Anorganik (Daur Ulang/Plastik/Metal)', value: stats.totalInorganic, color: COLORS.inorganic },
-      { name: 'Residu (Pembuangan TPA)', value: stats.totalResidue, color: COLORS.residue }
+      { name: 'Organik (Sisa Makanan/Daun)', value: stats.totalOrganic, color: NEON_CHART.green },
+      { name: 'Anorganik (Daur Ulang/Plastik/Metal)', value: stats.totalInorganic, color: NEON_CHART.cyan },
+      { name: 'Residu (Pembuangan TPA)', value: stats.totalResidue, color: NEON_CHART.red }
     ].filter(x => x.value > 0);
   }, [stats]);
 
@@ -417,7 +414,7 @@ export default function SolidWasteView({
                 {stats.recoveryRate >= targetPct ? 'Tercapai' : 'Di bawah target internal'}
               </span>
             </div>
-            <p className="text-[9px] text-text-low mt-0.5 leading-tight">
+            <p className="text-[10.5px] text-text-low mt-0.5 leading-tight">
               Target internal perusahaan (mengacu arah Jakstranas; perlu penetapan manajemen).
             </p>
           </div>
@@ -694,31 +691,55 @@ export default function SolidWasteView({
             </tbody>
           </table>
         </div>
+        {onLoadOlder && hasMoreOlder && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px] text-text-low">
+              Tampilan awal memuat 12 bulan terakhir. Muat data historis sebelum periode tersebut jika diperlukan.
+            </span>
+            <button
+              type="button"
+              disabled={isLoadingOlder}
+              onClick={onLoadOlder}
+              className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
+            >
+              {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Record Input Modal Form Overlay */}
-      {showForm && (
-        <ModalPortal>
-          <div className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center z-50 p-4">
-          <div className="glass-panel w-full max-w-lg rounded-3xl p-6 sm:p-8 space-y-5 text-left shadow-2xl animate-fade-in relative max-h-[90vh] overflow-y-auto">
+      <Modal
+        isOpen={showForm}
+        onClose={() => {
+          setShowForm(false);
+          setEditingId(null);
+        }}
+        titleId="solid-waste-form-title"
+        maxWidthClass="max-w-lg"
+        panelClassName="rounded-3xl p-6 sm:p-8 space-y-5 text-left shadow-2xl relative"
+      >
             <div className="flex items-center justify-between border-b border-border-subtle pb-4">
               <div className="flex items-center gap-2.5">
                 <div className={`p-2 rounded-xl border ${formType === 'generation' ? 'bg-neon-green/15 border-neon-green/30 text-neon-green' : 'bg-neon-cyan/15 border-neon-cyan/30 text-neon-cyan'}`}>
                   {formType === 'generation' ? <Scale className="h-5 w-5" /> : <Recycle className="h-5 w-5" />}
                 </div>
                 <div>
-                  <h3 className="text-base font-bold text-text-hi uppercase tracking-wider font-display">
+                  <h3 id="solid-waste-form-title" className="text-base font-bold text-text-hi uppercase tracking-wider font-display">
                     {formType === 'generation' ? (editingId ? 'Edit Timbulan Sampah' : 'Catat Timbulan Sampah') : (editingId ? 'Edit Pengolahan Sampah' : 'Catat Pengolahan Sampah')}
                   </h3>
-                  <p className="text-[10px] text-text-low font-mono tracking-widest uppercase">PERMEN LH NO.7 TAHUN 2025</p>
+                  <p className="text-[10.5px] text-text-low font-mono tracking-widest uppercase">PERMEN LH NO.7 TAHUN 2025</p>
                 </div>
               </div>
               <button
+                type="button"
+                aria-label="Tutup form sampah"
+                title="Tutup (Esc)"
                 onClick={() => {
                   setShowForm(false);
                   setEditingId(null);
                 }}
-                className="text-text-mid hover:text-text-hi px-2.5 py-1 hover:bg-bg-2 rounded-lg text-xs font-mono transition-colors cursor-pointer"
+                className="text-text-mid hover:text-text-hi px-2.5 py-1.5 min-h-9 hover:bg-bg-2 rounded-lg text-xs font-mono transition-colors cursor-pointer"
               >
                 Tutup
               </button>
@@ -837,7 +858,7 @@ export default function SolidWasteView({
                       />
                     </div>
                   </div>
-                  <p className="text-[9px] text-text-low mt-2 italic">
+                  <p className="text-[10.5px] text-text-low mt-2 italic">
                     *Timbulan organik mencakup limbah makanan. Anorganik sisa kemasan. Residu untuk disposal TPA.
                   </p>
                 </div>
@@ -873,7 +894,7 @@ export default function SolidWasteView({
                       />
                     </div>
                   </div>
-                  <p className="text-[9px] text-text-low mt-2 italic">
+                  <p className="text-[10.5px] text-text-low mt-2 italic">
                     *Mencatatkan reduksi nyata sampah dari unit operasional via program komposting mandiri maupun bank sampah.
                   </p>
                 </div>
@@ -966,50 +987,54 @@ export default function SolidWasteView({
                 </button>
               </div>
             </form>
-          </div>
-        </div>
-        </ModalPortal>
-      )}
+      </Modal>
 
-      {deleteConfirm && (
-        <ModalPortal>
-          <div id="delete-confirm-modal-sw" className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-50">
-            <div className="glass-panel rounded-3xl p-6 max-w-sm w-full shadow-2xl animate-fade-in text-text-mid">
-              <h3 className="text-sm font-bold text-text-hi flex items-center gap-2 font-display">
-                <span className="p-1.5 rounded-lg bg-neon-red/15 text-neon-red">
-                  <Trash2 size={16} />
-                </span>
-                Konfirmasi Hapus
-              </h3>
-              <p className="text-xs text-text-mid mt-3 leading-relaxed">
-                {deleteConfirm.message}
-              </p>
-              <div className="flex justify-end gap-2 mt-5">
-                <button
-                  onClick={() => setDeleteConfirm(null)}
-                  className="px-3.5 py-2 rounded-xl text-xs bg-bg-2 hover:bg-bg-1 border border-border-subtle text-text-mid font-bold transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  onClick={async () => {
-                    const targetId = deleteConfirm.id;
-                    setDeleteConfirm(null);
-                    try {
-                      await onDelete(targetId);
-                    } catch (err: any) {
-                      alert('Gagal menghapus data: ' + err.message);
-                    }
-                  }}
-                  className="neon-btn-danger px-3.5 py-2 rounded-xl text-xs cursor-pointer"
-                >
-                  Hapus
-                </button>
-              </div>
+      <Modal
+        isOpen={Boolean(deleteConfirm)}
+        onClose={() => setDeleteConfirm(null)}
+        id="delete-confirm-modal-sw"
+        titleId="sw-delete-title"
+        maxWidthClass="max-w-sm"
+        panelClassName="rounded-3xl p-6 shadow-2xl text-text-mid text-left"
+      >
+        {deleteConfirm && (
+          <>
+            <h3 id="sw-delete-title" className="text-sm font-bold text-text-hi flex items-center gap-2 font-display">
+              <span className="p-1.5 rounded-lg bg-neon-red/15 text-neon-red">
+                <Trash2 size={16} />
+              </span>
+              Konfirmasi Hapus
+            </h3>
+            <p className="text-xs text-text-mid mt-3 leading-relaxed">
+              {deleteConfirm.message}
+            </p>
+            <div className="flex justify-end gap-2 mt-5">
+              <button
+                type="button"
+                onClick={() => setDeleteConfirm(null)}
+                className="px-3.5 py-2 rounded-xl text-xs bg-bg-2 hover:bg-bg-1 border border-border-subtle text-text-mid font-bold transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const targetId = deleteConfirm.id;
+                  setDeleteConfirm(null);
+                  try {
+                    await onDelete(targetId);
+                  } catch (err: any) {
+                    triggerToast('Gagal menghapus data: ' + (err?.message || 'Error'), 'error');
+                  }
+                }}
+                className="neon-btn-danger px-3.5 py-2 rounded-xl text-xs cursor-pointer"
+              >
+                Hapus
+              </button>
             </div>
-          </div>
-        </ModalPortal>
-      )}
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

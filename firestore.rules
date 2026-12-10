@@ -4,11 +4,11 @@ rules_version = '2';
 // FIRESTORE SECURITY RULES - DEM (DIVA ENVIRO MONITOR)
 // ============================================================================
 //  Aplikasi : Diva Enviro Monitor (DEM) - Sistem Manajemen Lingkungan Tambang
-//  Revisi   : 08 (Backend Tepercaya: Feature Flags app_meta/feature_flags,
-//             Custom Claims K-03, Server Evaluation K-04, Server Evidence K-02,
-//             Audit Trail Server Source)
+//  Revisi   : 09 (Model Domain Lingkungan Tahap 4A: waste_storage_rules, tps_locations,
+//             guarantee_obligations, reclamation_assessments, multi-gas GRK/GWP,
+//             serta dukungan metadata Firebase Storage pada wastewater_photos)
 //  Tanggal  : 2026
-//  Fokus    : Hardened ABAC + Trusted Gen 2 Backend Feature-Flagged Gates
+//  Fokus    : Hardened ABAC + Trusted Gen 2 Backend + Master Domain Terverifikasi
 // ============================================================================
 
 service cloud.firestore {
@@ -187,6 +187,11 @@ service cloud.firestore {
         && isOptText(d.get('module', null), 64)
         && isOptText(d.get('actorName', null), 120)
         && isOptText(d.get('actorRole', null), 60)
+        && (
+          d.get('actorRole', null) == null
+          || d.actorRole == getUserRole()
+          || (isBreakGlassAdmin() && d.actorRole == 'Admin')
+        )
         && isOptText(d.get('correctionReason', null), 400)
         && (d.get('beforeData', null) == null || d.beforeData is map)
         && (d.get('afterData', null) == null || d.afterData is map)
@@ -379,16 +384,16 @@ service cloud.firestore {
         && isOptText(d.get('updatedBy', null), 100);
     }
 
-    // [SR-05, S-07] Reclamation Guarantee Validator (Prefix 'RG-')
+    // [SR-05, S-07, D-04] Reclamation Guarantee Validator (Prefix 'RG-')
     function vReclamationGuarantee(docId) {
       let d = request.resource.data;
       return d.keys().hasAll(['id','guaranteeNo','guaranteeType','value','issuingInstitution','issuedDate','dueDate','status'])
-        && shapeOk(22)
+        && shapeOk(26)
         && d.id == docId
         && isValidDocId(d.id)
         && isText(d.guaranteeNo, 100)
         && (d.get('periodYear', null) == null || (d.periodYear is number && d.periodYear >= 2000 && d.periodYear <= 2100))
-        && d.guaranteeType in ['Bank Guarantee', 'Time Deposit', 'Environmental Bond']
+        && isText(d.guaranteeType, 100) && d.guaranteeType.size() >= 2
         && (d.get('bankType', null) == null || d.bankType in ['Bank Pemerintah', 'Lainnya'])
         && (d.get('guaranteeCategory', null) == null || d.guaranteeCategory in ['Jaminan Reklamasi', 'Jaminan Pascatambang'])
         && d.value is number && d.value >= 0
@@ -397,21 +402,27 @@ service cloud.firestore {
         && isText(d.dueDate, 50)
         && d.status in ['Active', 'Renewal Needed', 'Claimed', 'Released']
         && isOptText(d.get('docUrl', null), 2000)
+        && isOptText(d.get('releaseRequestedAt', null), 30)
+        && (d.get('releaseApprovedAmount', null) == null || (d.releaseApprovedAmount is number && d.releaseApprovedAmount >= 0))
+        && isOptText(d.get('releaseApprovedAt', null), 30)
+        && isOptText(d.get('releaseDocNo', null), 150)
         && isOptText(d.get('createdBy', null), 100)
         && isOptText(d.get('updatedBy', null), 100);
     }
 
-    // [SR-05, S-07] Hazardous Waste In Validator (Prefix 'WI-')
+    // [SR-05, S-07, D-03] Hazardous Waste In Validator (Prefix 'WI-')
     function vWasteIn(docId) {
       let d = request.resource.data;
       return d.keys().hasAll(['id','dateIn','wasteType','source','weightKg','characteristic','code','tpsLocation','officer'])
-        && shapeOk(22)
+        && shapeOk(25)
         && d.id == docId
         && isValidDocId(d.id)
         && isText(d.dateIn, 50)
+        && isOptText(d.get('generatedDate', null), 50)
         && isText(d.wasteType, 200)
         && isText(d.source, 200)
         && d.weightKg is number && d.weightKg > 0
+        && (d.get('unit', null) == null || d.unit in ['kg', 'm3', 'drum', 'liter'])
         && d.characteristic in ['Flammable', 'Toxic', 'Corrosive', 'Reactive', 'Infectious']
         && isText(d.code, 50)
         && isText(d.tpsLocation, 100)
@@ -422,16 +433,17 @@ service cloud.firestore {
         && isOptText(d.get('updatedBy', null), 100);
     }
 
-    // [SR-05, S-07] Hazardous Waste Out Validator (Prefix 'WO-')
+    // [SR-05, S-07, D-03] Hazardous Waste Out Validator (Prefix 'WO-')
     function vWasteOut(docId) {
       let d = request.resource.data;
       return d.keys().hasAll(['id','dateOut','wasteType','weightKg','destination','transporter','manifestNo','vehicleNo','driverName','recipient'])
-        && shapeOk(22)
+        && shapeOk(25)
         && d.id == docId
         && isValidDocId(d.id)
         && isText(d.dateOut, 50)
         && isText(d.wasteType, 200)
         && d.weightKg is number && d.weightKg > 0
+        && (d.get('unit', null) == null || d.unit in ['kg', 'm3', 'drum', 'liter'])
         && isText(d.destination, 200)
         && isText(d.transporter, 200)
         && isText(d.manifestNo, 100)
@@ -947,17 +959,22 @@ service cloud.firestore {
         && isOptText(d.get('updatedBy', null), 100);
     }
 
-    // Faktor Emisi GRK Master Validator
+    // Faktor Emisi GRK Master Validator [D-06 multi-gas + GWP set]
     function vGhgFactor(docId) {
       let d = request.resource.data;
       return d.keys().hasAll(['id','activityCategory','factorName','unit','factorKgCo2ePerUnit','gasScope','referenceSource','effectiveYear'])
-        && shapeOk(20)
+        && shapeOk(26)
         && d.id == docId
         && isValidDocId(d.id)
         && d.activityCategory in ['Solar Alat Berat & Hauling', 'Solar Genset & Pembangkit', 'Listrik PLN / Non-Tambang', 'Bahan Peledak (ANFO/Emulsi)', 'Perubahan Lahan Terbuka', 'Lainnya']
         && isText(d.factorName, 180)
         && isText(d.unit, 40)
         && d.factorKgCo2ePerUnit is number && d.factorKgCo2ePerUnit >= 0
+        && (d.get('co2KgPerUnit', null) == null || (d.co2KgPerUnit is number && d.co2KgPerUnit >= 0))
+        && (d.get('ch4KgPerUnit', null) == null || (d.ch4KgPerUnit is number && d.ch4KgPerUnit >= 0))
+        && (d.get('n2oKgPerUnit', null) == null || (d.n2oKgPerUnit is number && d.n2oKgPerUnit >= 0))
+        && (d.get('gwpSet', null) == null || d.gwpSet in ['IPCC_AR5', 'IPCC_AR6', 'CUSTOM'])
+        && isOptText(d.get('factorSource', null), 250)
         && d.gasScope in ['Scope 1 (Emisi Langsung)', 'Scope 2 (Energi Tidak Langsung)', 'Scope 3 / Lahan']
         && isText(d.referenceSource, 300)
         && d.effectiveYear is number && d.effectiveYear >= 2000 && d.effectiveYear <= 2100
@@ -968,11 +985,11 @@ service cloud.firestore {
         && isOptText(d.get('updatedBy', null), 100);
     }
 
-    // Log Aktivitas Emisi GRK Validator (emissionsTco2e nullable bila faktor belum tersedia/valid)
+    // Log Aktivitas Emisi GRK Validator [D-06 multi-gas snapshot]
     function vGhgActivity(docId) {
       let d = request.resource.data;
       return d.keys().hasAll(['id','date','reportingYear','monthPeriod','activityCategory','sourceLocation','quantity','unit','emissionsTco2e','officer'])
-        && shapeOk(32)
+        && shapeOk(40)
         && d.id == docId
         && isValidDocId(d.id)
         && isText(d.date, 30)
@@ -991,12 +1008,102 @@ service cloud.firestore {
         && isOptText(d.get('unitSnapshot', null), 40)
         && (d.get('effectiveYearSnapshot', null) == null || d.effectiveYearSnapshot is number)
         && isOptText(d.get('gwpSnapshot', null), 200)
+        && (d.get('gwpSetSnapshot', null) == null || d.gwpSetSnapshot is map)
         && (d.get('verificationStatusSnapshot', null) == null || d.verificationStatusSnapshot in ['Terverifikasi', 'PERLU VERIFIKASI'])
         && (d.get('calculationStatus', null) == null || d.calculationStatus in ['TERHITUNG', 'BELUM TERHITUNG', 'PERLU VERIFIKASI'])
         && isOptText(d.get('calculationNote', null), 500)
         && (d.emissionsTco2e == null || (d.emissionsTco2e is number && d.emissionsTco2e >= 0))
+        && (d.get('co2Kg', null) == null || (d.co2Kg is number && d.co2Kg >= 0))
+        && (d.get('ch4Kg', null) == null || (d.ch4Kg is number && d.ch4Kg >= 0))
+        && (d.get('n2oKg', null) == null || (d.n2oKg is number && d.n2oKg >= 0))
+        && (d.get('co2eFromCo2T', null) == null || (d.co2eFromCo2T is number && d.co2eFromCo2T >= 0))
+        && (d.get('co2eFromCh4T', null) == null || (d.co2eFromCh4T is number && d.co2eFromCh4T >= 0))
+        && (d.get('co2eFromN2oT', null) == null || (d.co2eFromN2oT is number && d.co2eFromN2oT >= 0))
         && isOptText(d.get('correctionReason', null), 500)
         && isText(d.officer, 100)
+        && isOptText(d.get('notes', null), 1000)
+        && isOptText(d.get('createdBy', null), 100)
+        && isOptText(d.get('updatedBy', null), 100);
+    }
+
+    // [D-03] Master Aturan Masa Simpan Limbah B3 Validator
+    function vWasteStorageRule(docId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['id','wasteCode','wasteName','category','sourceType','generationBand','maxStorageDays','legalBasis','verificationStatus'])
+        && shapeOk(20)
+        && d.id == docId
+        && isValidDocId(d.id)
+        && isText(d.wasteCode, 40) && d.wasteCode.size() >= 1
+        && isText(d.wasteName, 150) && d.wasteName.size() >= 2
+        && d.category in ['Kategori 1', 'Kategori 2']
+        && d.sourceType in ['Sumber tidak spesifik', 'Sumber spesifik umum', 'Sumber spesifik khusus']
+        && d.generationBand in ['>= 50 kg/hari', '< 50 kg/hari']
+        && (d.maxStorageDays == null || (d.maxStorageDays is number && d.maxStorageDays > 0 && d.maxStorageDays <= 730))
+        && isText(d.legalBasis, 300) && d.legalBasis.size() >= 3
+        && isOptText(d.get('rintekNo', null), 150)
+        && isOptText(d.get('effectiveFrom', null), 30)
+        && d.verificationStatus in ['Terverifikasi', 'Perlu verifikasi']
+        && isOptText(d.get('notes', null), 1000)
+        && isOptText(d.get('createdBy', null), 100)
+        && isOptText(d.get('updatedBy', null), 100);
+    }
+
+    // [D-03] Master Lokasi & Kapasitas TPS LB3 Validator
+    function vTpsLocation(docId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['id','name','capacity','unit','verificationStatus'])
+        && shapeOk(16)
+        && d.id == docId
+        && isValidDocId(d.id)
+        && isText(d.name, 150) && d.name.size() >= 2
+        && isOptText(d.get('rintekNo', null), 150)
+        && (d.capacity == null || (d.capacity is number && d.capacity > 0))
+        && d.unit in ['kg', 'm3', 'drum', 'liter']
+        && d.verificationStatus in ['Terverifikasi', 'Perlu verifikasi']
+        && isOptText(d.get('notes', null), 1000)
+        && isOptText(d.get('createdBy', null), 100)
+        && isOptText(d.get('updatedBy', null), 100);
+    }
+
+    // [D-04] Kewajiban Penempatan Jamrek/JamPT berdasarkan SK Validator
+    function vGuaranteeObligation(docId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['id','year','category','requiredAmount','decreeNo','verificationStatus'])
+        && shapeOk(16)
+        && d.id == docId
+        && isValidDocId(d.id)
+        && d.year is number && d.year >= 2000 && d.year <= 2100
+        && d.category in ['Jaminan Reklamasi', 'Jaminan Pascatambang']
+        && d.requiredAmount is number && d.requiredAmount >= 0
+        && isText(d.decreeNo, 150) && d.decreeNo.size() >= 1
+        && isOptText(d.get('decreeDate', null), 30)
+        && d.verificationStatus in ['Terverifikasi', 'Perlu verifikasi']
+        && isOptText(d.get('notes', null), 1000)
+        && isOptText(d.get('createdBy', null), 100)
+        && isOptText(d.get('updatedBy', null), 100);
+    }
+
+    // [D-05] Penilaian Keberhasilan Reklamasi Validator
+    function vReclamationAssessment(docId) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['id','blockName','assessmentDate','assessor','areaHa','plantedCount','aliveCount','survivalPct','densityPerHa','criteriaScores','totalWeightedScore','evaluationStatus'])
+        && shapeOk(25)
+        && d.id == docId
+        && isValidDocId(d.id)
+        && isOptText(d.get('planId', null), 128)
+        && isText(d.blockName, 150) && d.blockName.size() >= 2
+        && isText(d.assessmentDate, 30)
+        && isText(d.assessor, 100) && d.assessor.size() >= 2
+        && d.areaHa is number && d.areaHa > 0
+        && d.plantedCount is number && d.plantedCount >= 0
+        && d.aliveCount is number && d.aliveCount >= 0
+        && (d.survivalPct == null || (d.survivalPct is number && d.survivalPct >= 0 && d.survivalPct <= 100))
+        && (d.densityPerHa == null || (d.densityPerHa is number && d.densityPerHa >= 0))
+        && d.criteriaScores is list && d.criteriaScores.size() <= 50
+        && (d.totalWeightedScore == null || (d.totalWeightedScore is number && d.totalWeightedScore >= 0 && d.totalWeightedScore <= 100))
+        && d.evaluationStatus in ['DINILAI', 'BELUM DIEVALUASI']
+        && (d.get('status', null) == null || d.status in ['Draft', 'Final'])
+        && isOptText(d.get('evidenceUrl', null), 1500)
         && isOptText(d.get('notes', null), 1000)
         && isOptText(d.get('createdBy', null), 100)
         && isOptText(d.get('updatedBy', null), 100);
@@ -1017,6 +1124,14 @@ service cloud.firestore {
       // Pendaftaran mandiri diizinkan HANYA sebagai Viewer + Pending + Belum Disetujui
       allow create: if request.auth != null
         && request.auth.uid == userId
+        && !('level' in request.resource.data)
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'fullName', 'displayName', 'name', 'company',
+          'phone', 'department', 'position', 'site', 'nik', 'photoURL',
+          'status', 'role', 'isApproved', 'emailVerified',
+          'createdAt', 'updatedAt', 'lastLogin', 'loginCount',
+          'approvedBy', 'approvedAt', 'isActive', 'deleted'
+        ])
         && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid)
         && (!('email' in request.resource.data) || request.resource.data.email == request.auth.token.email)
         && (!('role' in request.resource.data) || request.resource.data.role == 'Viewer')
@@ -1027,16 +1142,21 @@ service cloud.firestore {
 
       // [K-03] Update profil non-hak-akses oleh user sendiri;
       // Perubahan field 'role' pada /users/{userId} hanya boleh oleh Strict Admin dan bukan untuk akun sendiri.
+      // [P0-3] approvedAt hanya boleh berubah ke request.time (serverTimestamp).
       allow update: if (
         isActiveMember() && isAdmin() && (
           request.resource.data.get('role', null) == resource.data.get('role', null)
           || (isStrictAdmin() && userId != request.auth.uid)
         )
+        && (
+          request.resource.data.get('approvedAt', null) == resource.data.get('approvedAt', null)
+          || request.resource.data.approvedAt == request.time
+        )
       ) || (
         request.auth != null
         && request.auth.uid == userId
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
-          'role', 'isApproved', 'status', 'isActive', 'deleted',
+          'role', 'level', 'isApproved', 'status', 'isActive', 'deleted',
           'uid', 'email', 'createdAt', 'approvedBy', 'approvedAt',
           'rejectedBy', 'rejectedAt', 'deletedBy', 'deletedAt', 'claimsUpdatedAt'
         ])
@@ -1091,7 +1211,7 @@ service cloud.firestore {
     // --- COLLECTION: app_meta ---
     match /app_meta/{metaId} {
       allow read: if isActiveMember();
-      allow write: if isActiveMember() && (isStrictAdmin() || (isSuperintendent() && metaId in ['env_thresholds', 'proper_criteria']));
+      allow write: if isActiveMember() && (isStrictAdmin() || (isSuperintendent() && metaId in ['env_thresholds', 'proper_criteria', 'guarantee_types', 'reclamation_criteria', 'gwp_sets']));
     }
 
     // --- COLLECTION: standards (Master Baku Mutu Lingkungan Dinamis) ---
@@ -1193,14 +1313,27 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    // Foto Sampling Air Limbah (Evidence visual terpisah)
+    // Foto Sampling Air Limbah (Evidence visual terpisah; dukung Firebase Storage URL & warisan dataUrl)
     match /wastewater_photos/{id} {
       allow read: if isActiveMember();
       allow create, update: if isActiveMember() && isOperator()
         && (!('id' in request.resource.data) || request.resource.data.id == id)
-        && request.resource.data.dataUrl is string
-        && request.resource.data.dataUrl.size() <= 400000
-        && request.resource.data.mimeType == 'image/jpeg';
+        && request.resource.data.mimeType == 'image/jpeg'
+        && shapeOk(14)
+        && (
+          (
+            request.resource.data.get('storagePath', null) is string
+            && request.resource.data.storagePath.size() > 0
+            && request.resource.data.storagePath.size() <= 300
+            && request.resource.data.get('downloadUrl', null) is string
+            && request.resource.data.downloadUrl.size() > 0
+            && request.resource.data.downloadUrl.size() <= 2000
+          ) || (
+            request.resource.data.get('dataUrl', null) is string
+            && request.resource.data.dataUrl.size() <= 400000
+          )
+        )
+        && isOptText(request.resource.data.get('sha256', null), 128);
       allow delete: if isActiveMember() && isSuperintendent();
     }
 
@@ -1279,7 +1412,7 @@ service cloud.firestore {
             && request.resource.data.cancellationReason.size() <= 500
           )
         );
-      allow delete: if !isServerEvidenceEnabled() && isActiveMember() && isAdmin() && resource.data.status == 'Draft';
+      allow delete: if false; // gunakan pembatalan (Dibatalkan)
     }
 
     // Counters (Atomic sequential numbering FR-EMS-WQ-YYYY-xxxxx) [S-08 + K-02 Server Gate]
@@ -1466,13 +1599,18 @@ service cloud.firestore {
 
     // [T-02, T-03, S-07] RP-* terbuka baca & operator tulis; RG-* (jaminan finansial) rahasia Superintendent+/Auditor & tulis Superintendent+
     match /reclamation/{docId} {
-      allow read: if isActiveMember() && (
+      allow get: if isActiveMember() && (
         (docId >= 'RP-' && docId < 'RP.')
         || docId.matches('^RP-.*')
         || ((isSuperintendent() || isAuditorRole()) && (
           (docId >= 'RG-' && docId < 'RG.')
           || docId.matches('^RG-.*')
         ))
+      );
+      allow list: if isActiveMember() && (
+        isSuperintendent()
+        || isAuditorRole()
+        || (resource.data.id >= 'RP-' && resource.data.id < 'RP.')
       );
       allow create, update: if isActiveMember() && (
         (docId.matches('^RP-.*') && isOperator() && vReclamationPlan(docId)) ||
@@ -1613,6 +1751,34 @@ service cloud.firestore {
     match /ghg_activities/{docId} {
       allow read: if isActiveMember();
       allow create, update: if isActiveMember() && isOperator() && vGhgActivity(docId);
+      allow delete: if isActiveMember() && isSuperintendent();
+    }
+
+    // [D-03] Master Aturan Masa Simpan Limbah B3 (hanya Superintendent+)
+    match /waste_storage_rules/{docId} {
+      allow read: if isActiveMember();
+      allow create, update: if isActiveMember() && isSuperintendent() && vWasteStorageRule(docId);
+      allow delete: if isActiveMember() && isSuperintendent();
+    }
+
+    // [D-03] Master Lokasi & Kapasitas TPS LB3 (hanya Superintendent+)
+    match /tps_locations/{docId} {
+      allow read: if isActiveMember();
+      allow create, update: if isActiveMember() && isSuperintendent() && vTpsLocation(docId);
+      allow delete: if isActiveMember() && isSuperintendent();
+    }
+
+    // [D-04] Kewajiban Jaminan Reklamasi & Pascatambang (rahasia: Superintendent+/Auditor)
+    match /guarantee_obligations/{docId} {
+      allow read: if isActiveMember() && (isSuperintendent() || isAuditorRole());
+      allow create, update: if isActiveMember() && isSuperintendent() && vGuaranteeObligation(docId);
+      allow delete: if isActiveMember() && isSuperintendent();
+    }
+
+    // [D-05] Penilaian Keberhasilan Reklamasi (Operator+ tulis, Superintendent+ hapus)
+    match /reclamation_assessments/{docId} {
+      allow read: if isActiveMember();
+      allow create, update: if isActiveMember() && isOperator() && vReclamationAssessment(docId);
       allow delete: if isActiveMember() && isSuperintendent();
     }
   }

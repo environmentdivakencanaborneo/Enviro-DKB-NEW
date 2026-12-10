@@ -17,7 +17,6 @@ import {
   collection,
   query,
   where,
-  documentId,
   writeBatch,
   serverTimestamp,
 } from 'firebase/firestore';
@@ -251,10 +250,13 @@ describe('Emulator Firestore Security Rules Revisi 08 (@firebase/rules-unit-test
     const audDb = testEnv.authenticatedContext('uid-auditor', { email: 'auditor@dkb.co.id', email_verified: true }).firestore();
 
     // Operator bisa query RP-* tetapi ditolak membaca RG-* dan costs
-    await assertSucceeds(getDocs(query(collection(opDb, 'reclamation'), where(documentId(), '>=', 'RP-'), where(documentId(), '<', 'RP.'))));
+    await assertSucceeds(getDocs(query(collection(opDb, 'reclamation'), where('id', '>=', 'RP-'), where('id', '<', 'RP.'))));
+    await assertFails(getDocs(collection(opDb, 'reclamation')));
+    await assertFails(getDocs(query(collection(opDb, 'reclamation'), where('id', '>=', 'RG-'), where('id', '<', 'RG.'))));
     await assertFails(getDoc(doc(opDb, 'reclamation', 'RG-001')));
     await assertFails(getDoc(doc(opDb, 'costs', 'COST-001')));
-    // Auditor diizinkan read RG-* & costs, namun ditolak write
+    // Auditor diizinkan read RG-* & costs (termasuk query list RG-*), namun ditolak write
+    await assertSucceeds(getDocs(query(collection(audDb, 'reclamation'), where('id', '>=', 'RG-'), where('id', '<', 'RG.'))));
     await assertSucceeds(getDoc(doc(audDb, 'reclamation', 'RG-001')));
     await assertSucceeds(getDoc(doc(audDb, 'costs', 'COST-001')));
 
@@ -688,6 +690,183 @@ describe('Emulator Firestore Security Rules Revisi 08 (@firebase/rules-unit-test
         details: 'Input sampel harian',
         source: 'client',
         timestamp: serverTimestamp(),
+      })
+    );
+  });
+
+  it('Tahap 4A & 4B: Master LB3/TPS, guarantee_obligations rahasia, reclamation_assessments, permission_matrix Admin-only & wastewater_photos Storage', async () => {
+    const opDb = testEnv.authenticatedContext('uid-operator', { email: 'operator@dkb.co.id', email_verified: true }).firestore();
+    const suptDb = testEnv.authenticatedContext('uid-supt', { email: 'supt@dkb.co.id', email_verified: true }).firestore();
+    const audDb = testEnv.authenticatedContext('uid-auditor', { email: 'auditor@dkb.co.id', email_verified: true }).firestore();
+    const mgrDb = testEnv.authenticatedContext('uid-manager', { email: 'manager@dkb.co.id', email_verified: true }).firestore();
+    const adminDb = testEnv.authenticatedContext('uid-admin', { email: 'sysadmin@dkb.co.id', email_verified: true }).firestore();
+
+    // 1. D-03: waste_storage_rules & tps_locations hanya Superintendent+
+    await assertFails(
+      setDoc(doc(opDb, 'waste_storage_rules', 'WSR-OP'), {
+        id: 'WSR-OP',
+        wasteCode: 'B105d',
+        wasteName: 'Oli Bekas',
+        category: 'Kategori 2',
+        sourceType: 'Sumber tidak spesifik',
+        generationBand: '< 50 kg/hari',
+        maxStorageDays: 365,
+        legalBasis: 'PP 22/2021',
+        verificationStatus: 'Perlu verifikasi',
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(suptDb, 'waste_storage_rules', 'WSR-SUPT'), {
+        id: 'WSR-SUPT',
+        wasteCode: 'B105d',
+        wasteName: 'Oli Bekas',
+        category: 'Kategori 2',
+        sourceType: 'Sumber tidak spesifik',
+        generationBand: '< 50 kg/hari',
+        maxStorageDays: 365,
+        legalBasis: 'PP 22/2021 Lamp. IX',
+        verificationStatus: 'Terverifikasi',
+      })
+    );
+    await assertFails(
+      setDoc(doc(opDb, 'tps_locations', 'TPS-OP'), {
+        id: 'TPS-OP',
+        name: 'TPS Limbah B3',
+        capacity: 1000,
+        unit: 'kg',
+        verificationStatus: 'Perlu verifikasi',
+      })
+    );
+    await assertSucceeds(
+      setDoc(doc(suptDb, 'tps_locations', 'TPS-SUPT'), {
+        id: 'TPS-SUPT',
+        name: 'TPS Utama',
+        capacity: 5000,
+        unit: 'kg',
+        verificationStatus: 'Terverifikasi',
+      })
+    );
+
+    // 2. D-04: guarantee_obligations hanya terbaca Superintendent+/Auditor dan ditulis Superintendent+
+    await assertSucceeds(
+      setDoc(doc(suptDb, 'guarantee_obligations', 'OBL-2026-JAMREK'), {
+        id: 'OBL-2026-JAMREK',
+        year: 2026,
+        category: 'Jaminan Reklamasi',
+        requiredAmount: 1500000000,
+        decreeNo: 'SK-123/ESDM/2026',
+        verificationStatus: 'Terverifikasi',
+      })
+    );
+    await assertFails(getDoc(doc(opDb, 'guarantee_obligations', 'OBL-2026-JAMREK')));
+    await assertSucceeds(getDoc(doc(audDb, 'guarantee_obligations', 'OBL-2026-JAMREK')));
+
+    // 3. D-05: reclamation_assessments dapat ditulis Operator+, dihapus hanya Superintendent+
+    await assertSucceeds(
+      setDoc(doc(opDb, 'reclamation_assessments', 'RA-001'), {
+        id: 'RA-001',
+        blockName: 'Blok Timur',
+        assessmentDate: '2026-06-01',
+        assessor: 'Operator',
+        areaHa: 2.5,
+        plantedCount: 1000,
+        aliveCount: 850,
+        survivalPct: 85,
+        densityPerHa: 340,
+        criteriaScores: [{ criterionId: 'c1', label: 'Penataan', scorePct: 90, weightPct: null }],
+        totalWeightedScore: null,
+        evaluationStatus: 'BELUM DIEVALUASI',
+      })
+    );
+    await assertFails(deleteDoc(doc(opDb, 'reclamation_assessments', 'RA-001')));
+    await assertSucceeds(deleteDoc(doc(suptDb, 'reclamation_assessments', 'RA-001')));
+
+    // 4. T-01: app_meta/permission_matrix hanya Strict Admin; master domain boleh Superintendent+
+    await assertFails(setDoc(doc(suptDb, 'app_meta', 'permission_matrix'), { Viewer: { monitoring: false } }));
+    await assertFails(setDoc(doc(mgrDb, 'app_meta', 'permission_matrix'), { Viewer: { monitoring: false } }));
+    await assertSucceeds(setDoc(doc(adminDb, 'app_meta', 'permission_matrix'), { Viewer: { monitoring: false } }));
+    await assertSucceeds(setDoc(doc(suptDb, 'app_meta', 'gwp_sets'), { sets: [] }));
+
+    // 5. S-02: wastewater_photos mendukung metadata Firebase Storage
+    await assertSucceeds(
+      setDoc(doc(opDb, 'wastewater_photos', 'WWP-001'), {
+        id: 'WWP-001',
+        wastewaterId: 'WW-001',
+        mimeType: 'image/jpeg',
+        width: 800,
+        height: 600,
+        sizeBytes: 120000,
+        takenAt: '2026-06-01T08:00:00Z',
+        storagePath: 'wastewater_photos/WW-001_1717228800.jpg',
+        downloadUrl: 'https://firebasestorage.googleapis.com/v0/b/dkb-emms/o/wastewater_photos%2FWW-001.jpg?alt=media',
+        sha256: 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
+        createdBy: 'operator@dkb.co.id',
+      })
+    );
+  });
+
+  it('P0-1, P0-2, P0-3: Blokir field level/asing di users create, blokir spoof actorRole di audit_logs, dan wajibkan serverTimestamp pada approvedAt', async () => {
+    const newUserDb = testEnv.authenticatedContext('uid-new-p0', { email: 'newuser@dkb.co.id', email_verified: true }).firestore();
+    // Ditolak: menyisipkan field level atau field ilegal pada users create
+    await assertFails(
+      setDoc(doc(newUserDb, 'users', 'uid-new-p0'), {
+        uid: 'uid-new-p0',
+        email: 'newuser@dkb.co.id',
+        fullName: 'New User',
+        role: 'Viewer',
+        level: 'Admin',
+        status: 'Pending',
+        isApproved: false,
+      })
+    );
+
+    // Sah: pendaftaran self-create hanya dengan field yang diizinkan
+    await assertSucceeds(
+      setDoc(doc(newUserDb, 'users', 'uid-new-p0'), {
+        uid: 'uid-new-p0',
+        email: 'newuser@dkb.co.id',
+        fullName: 'New User',
+        role: 'Viewer',
+        status: 'Pending',
+        isApproved: false,
+        isActive: true,
+        deleted: false,
+      })
+    );
+
+    // P0-2: Operator dilarang memalsukan actorRole == 'Admin' pada audit_logs
+    const opDb = testEnv.authenticatedContext('uid-operator', { email: 'operator@dkb.co.id', email_verified: true }).firestore();
+    await assertFails(
+      setDoc(doc(opDb, 'audit_logs', 'LOG-SPOOF-ROLE'), {
+        id: 'LOG-SPOOF-ROLE',
+        uid: 'uid-operator',
+        timestamp: serverTimestamp(),
+        user: 'operator@dkb.co.id',
+        actorRole: 'Admin',
+        collection: 'wastewater',
+        recordId: 'WW-1',
+        action: 'insert',
+        details: 'Spoofed role log',
+        source: 'client',
+      })
+    );
+
+    // P0-3: Admin ditolak jika menulis approvedAt berupa string sembarang (wajib serverTimestamp)
+    const adminDb = testEnv.authenticatedContext('uid-admin', { email: 'sysadmin@dkb.co.id', email_verified: true }).firestore();
+    await assertFails(
+      updateDoc(doc(adminDb, 'users', 'uid-pending'), {
+        status: 'Active',
+        isApproved: true,
+        isActive: true,
+        approvedAt: '2026-01-01T00:00:00Z',
+      })
+    );
+    await assertSucceeds(
+      updateDoc(doc(adminDb, 'users', 'uid-pending'), {
+        status: 'Active',
+        isApproved: true,
+        isActive: true,
+        approvedAt: serverTimestamp(),
       })
     );
   });

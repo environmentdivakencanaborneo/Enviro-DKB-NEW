@@ -269,10 +269,10 @@ export default function ComplianceMatrixView({
                   <div className="flex flex-col lg:flex-row gap-5 justify-between">
                     <div className="flex-1 space-y-3.5">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold font-mono uppercase tracking-wider bg-neon-cyan/15 text-neon-cyan border border-neon-cyan/30">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold font-mono uppercase tracking-wider bg-neon-cyan/15 text-neon-cyan border border-neon-cyan/30">
                           {item.period}
                         </span>
-                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-bg-2 border border-border-subtle text-text-mid">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-bg-2 border border-border-subtle text-text-mid">
                           {item.aspect}
                         </span>
                         <StatusBadge status={badgeStatus} label={item.status} size="xs" />

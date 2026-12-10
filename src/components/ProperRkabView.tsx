@@ -457,7 +457,7 @@ export default function ProperRkabView({
                         <div className="flex flex-wrap items-center gap-1 mt-0.5">
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-bg-2 border border-border-subtle text-text-mid font-bold">{item.recordType}</span>
                           {isLegacyRkab && (
-                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-neon-amber/10 text-neon-amber border border-neon-amber/25 font-sans font-semibold">
+                            <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-neon-amber/10 text-neon-amber border border-neon-amber/25 font-sans font-semibold">
                               Periode lama (Permen ESDM 10/2023)
                             </span>
                           )}

@@ -1,0 +1,75 @@
+rules_version = '2';
+
+// Firebase Storage Security Rules - DEM (Diva Enviro Monitor)
+// Membatasi berkas bukti foto sampling hanya untuk anggota aktif & terverifikasi.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isActiveMember() {
+      return isSignedIn()
+        && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('isApproved', false) == true
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('status', '') == 'Active'
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('isActive', true) != false
+        && firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.get('deleted', false) != true;
+    }
+
+    function getUserRole() {
+      let hasEmail = 'email' in request.auth.token && request.auth.token.email != null;
+      let email = hasEmail ? request.auth.token.email : '';
+      return (
+        'role' in request.auth.token && request.auth.token.role is string && request.auth.token.role.size() > 0
+          ? request.auth.token.role
+          : (hasEmail && firestore.exists(/databases/(default)/documents/roles/$(email))
+              ? firestore.get(/databases/(default)/documents/roles/$(email)).data.level
+              : 'Viewer')
+      );
+    }
+
+    function isOperatorPlus() {
+      let email = 'email' in request.auth.token && request.auth.token.email != null ? request.auth.token.email : '';
+      let role = getUserRole();
+      return email == 'environmentdivakencanaborneo@gmail.com'
+        || email == 'admin@divaborneo.co.id'
+        || role in [
+          'Operator', 'OPERATOR', 'operator',
+          'Foreman', 'Supervisor',
+          'Environment Superintendent', 'Superintendent', 'SUPERINTENDENT', 'superintendent',
+          'Environment Manager', 'Env Manager', 'Manager',
+          'Admin', 'ADMIN', 'admin', 'Super Admin'
+        ];
+    }
+
+    function isSuperintendentPlus() {
+      let email = 'email' in request.auth.token && request.auth.token.email != null ? request.auth.token.email : '';
+      let role = getUserRole();
+      return email == 'environmentdivakencanaborneo@gmail.com'
+        || email == 'admin@divaborneo.co.id'
+        || role in [
+          'Environment Superintendent', 'Superintendent', 'SUPERINTENDENT', 'superintendent',
+          'Environment Manager', 'Env Manager', 'Manager',
+          'Admin', 'ADMIN', 'admin', 'Super Admin'
+        ];
+    }
+
+    match /wastewater_photos/{fileName} {
+      allow read: if isActiveMember();
+      allow create, update: if isActiveMember()
+        && isOperatorPlus()
+        && fileName.matches('^.+\\.jpg$')
+        && request.resource != null
+        && request.resource.size <= 1048576
+        && request.resource.contentType == 'image/jpeg';
+      allow delete: if isActiveMember() && isSuperintendentPlus();
+    }
+
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

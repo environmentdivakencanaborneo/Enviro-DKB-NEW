@@ -959,7 +959,7 @@ export default function StandardsMasterView({
                             <div className="flex flex-col items-center gap-1">
                               <StatusBadge status={row.newStatus} label={row.newStatus} />
                               {row.changed && (
-                                <span className="text-[9px] font-mono uppercase text-neon-amber font-bold">
+                                <span className="text-[10.5px] font-mono uppercase text-neon-amber font-bold">
                                   Berubah
                                 </span>
                               )}

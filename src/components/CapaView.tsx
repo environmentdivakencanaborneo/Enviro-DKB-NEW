@@ -112,7 +112,7 @@ export default function CapaView({
       setDeleteConfirm(null);
       setFormOpen(false);
       setEditingId(null);
-    } catch (e) {
+    } catch {
       setDeleteConfirm(null);
     }
   };
@@ -314,19 +314,19 @@ export default function CapaView({
                       
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 pt-3.5 border-t border-border-subtle">
                         <div>
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">Ditemukan</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">Ditemukan</p>
                           <p className="text-xs font-semibold text-text-hi mt-0.5 font-mono tabular-nums">{finding.discoveryDate}</p>
                         </div>
                         <div>
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">Target</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">Target</p>
                           <p className={`text-xs font-semibold mt-0.5 font-mono tabular-nums ${overdue ? 'text-neon-red font-bold' : 'text-text-hi'}`}>{finding.targetDate}</p>
                         </div>
                         <div>
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">PIC</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">PIC</p>
                           <p className="text-xs font-semibold text-text-hi mt-0.5">{finding.pic}</p>
                         </div>
                         <div>
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">Aging</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">Aging</p>
                           <p className="text-xs font-semibold text-text-hi mt-0.5 flex items-center gap-1 font-mono tabular-nums">
                             <Clock size={12} className="text-neon-cyan"/> {calculateAging(finding.discoveryDate, finding.closedDate)} Hari
                           </p>
@@ -389,17 +389,17 @@ export default function CapaView({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="space-y-4">
                       <div>
-                        <h4 className="text-[9px] font-bold text-text-mid uppercase tracking-wider mb-1.5 font-mono">Informasi Utama</h4>
+                        <h4 className="text-[10.5px] font-bold text-text-mid uppercase tracking-wider mb-1.5 font-mono">Informasi Utama</h4>
                         <p className="text-sm text-text-hi font-bold">{selectedFinding.title}</p>
                         <p className="text-xs text-text-mid mt-2 bg-bg-2/60 p-4 rounded-[15px] border border-border-subtle leading-relaxed">{selectedFinding.description}</p>
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         <div className="bg-bg-2/40 p-3.5 rounded-xl border border-border-subtle">
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">Sumber / Severity</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">Sumber / Severity</p>
                           <p className="text-xs font-bold text-text-hi mt-1">{selectedFinding.source} / {selectedFinding.severity}</p>
                         </div>
                         <div className="bg-bg-2/40 p-3.5 rounded-xl border border-border-subtle">
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">PIC / Target</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">PIC / Target</p>
                           <p className="text-xs font-bold text-text-hi mt-1 font-mono tabular-nums">{selectedFinding.pic} / {selectedFinding.targetDate}</p>
                         </div>
                       </div>
@@ -407,13 +407,13 @@ export default function CapaView({
                     
                     <div className="space-y-4">
                       <div>
-                        <h4 className="text-[9px] font-bold text-text-mid uppercase tracking-wider mb-1.5 flex items-center gap-1 font-mono">
+                        <h4 className="text-[10.5px] font-bold text-text-mid uppercase tracking-wider mb-1.5 flex items-center gap-1 font-mono">
                           <CheckCircle size={12} className="text-neon-green"/> Tindakan Perbaikan (Corrective)
                         </h4>
                         <p className="text-xs text-text-hi bg-neon-green/5 p-4 rounded-[15px] border border-neon-green/25 whitespace-pre-wrap leading-relaxed">{selectedFinding.correctiveAction}</p>
                       </div>
                       <div>
-                        <h4 className="text-[9px] font-bold text-text-mid uppercase tracking-wider mb-1.5 flex items-center gap-1 font-mono">
+                        <h4 className="text-[10.5px] font-bold text-text-mid uppercase tracking-wider mb-1.5 flex items-center gap-1 font-mono">
                           <ShieldAlert size={12} className="text-neon-cyan"/> Tindakan Pencegahan (Preventive)
                         </h4>
                         <p className="text-xs text-text-hi bg-bg-2/40 p-4 rounded-[15px] border border-border-subtle whitespace-pre-wrap leading-relaxed">{selectedFinding.preventiveAction}</p>
@@ -436,7 +436,7 @@ export default function CapaView({
                       </div>
                       {selectedFinding.rootCause && (
                         <div className="mt-4 pt-3.5 border-t border-border-subtle">
-                          <p className="text-[9px] font-bold text-text-mid uppercase tracking-wider font-mono">Kesimpulan Akar Masalah</p>
+                          <p className="text-[10.5px] font-bold text-text-mid uppercase tracking-wider font-mono">Kesimpulan Akar Masalah</p>
                           <p className="text-xs text-neon-green font-bold mt-1 leading-normal">{selectedFinding.rootCause}</p>
                         </div>
                       )}
@@ -461,7 +461,7 @@ export default function CapaView({
                               <span className="text-[10px] text-text-mid font-mono tabular-nums">{new Date(h.updatedAt).toLocaleString('id-ID')}</span>
                             </div>
                             <p className="text-text-hi mt-1 leading-relaxed">{h.notes}</p>
-                            <p className="text-[9px] text-text-low italic mt-1.5">Diproses oleh: {h.updatedBy}</p>
+                            <p className="text-[10.5px] text-text-low italic mt-1.5">Diproses oleh: {h.updatedBy}</p>
                           </div>
                         </div>
                       ))}
@@ -605,7 +605,7 @@ export default function CapaView({
                   <div className="bg-bg-2/40 p-5 rounded-[18px] border border-border-subtle space-y-4">
                     <h4 className="text-xs font-bold text-neon-cyan uppercase tracking-wider flex justify-between items-center font-mono">
                       2. Analisis Akar Masalah (5-Why)
-                      <span className="text-[9px] font-semibold text-text-mid lowercase bg-bg-1 px-2.5 py-1 rounded-full border border-border-subtle">Opsional tapi sangat direkomendasikan</span>
+                      <span className="text-[10.5px] font-semibold text-text-mid lowercase bg-bg-1 px-2.5 py-1 rounded-full border border-border-subtle">Opsional tapi sangat direkomendasikan</span>
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                       <div className="space-y-2 md:border-r border-border-subtle md:pr-4">

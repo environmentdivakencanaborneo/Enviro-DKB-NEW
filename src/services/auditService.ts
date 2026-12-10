@@ -15,17 +15,17 @@ export interface AuditLogParam {
   action: AuditActionType;
   details: string;
   module?: string;
-  beforeData?: Record<string, any> | null;
-  afterData?: Record<string, any> | null;
+  beforeData?: object | null;
+  afterData?: object | null;
   correctionReason?: string | null;
   actorRole?: string;
   actorName?: string;
 }
 
-function sanitizeSnapshot(data?: Record<string, any> | null): Record<string, any> | null {
+function sanitizeSnapshot(data?: object | null): Record<string, unknown> | null {
   if (!data || typeof data !== 'object') return null;
   try {
-    const clean: Record<string, any> = {};
+    const clean: Record<string, unknown> = {};
     const entries = Object.entries(data).slice(0, 35);
     for (const [k, v] of entries) {
       if (v === undefined) continue;
@@ -33,8 +33,12 @@ function sanitizeSnapshot(data?: Record<string, any> | null): Record<string, any
         clean[k] = v.length > 200 ? `${v.slice(0, 197)}...` : v;
       } else if (typeof v === 'number' || typeof v === 'boolean' || v === null) {
         clean[k] = v;
-      } else if (typeof v === 'object' && typeof (v as any).toDate === 'function') {
-        clean[k] = (v as any).toDate().toISOString();
+      } else if (
+        typeof v === 'object' &&
+        'toDate' in v &&
+        typeof (v as { toDate?: unknown }).toDate === 'function'
+      ) {
+        clean[k] = (v as { toDate: () => Date }).toDate().toISOString();
       } else if (Array.isArray(v)) {
         clean[k] = v.slice(0, 10);
       } else {
@@ -47,21 +51,39 @@ function sanitizeSnapshot(data?: Record<string, any> | null): Record<string, any
   }
 }
 
-export function buildAuditLogPayload(params: AuditLogParam): { logId: string; logData: Record<string, any> } | null {
-  const currentUser = auth.currentUser;
-  if (!currentUser) return null;
+let cachedActorRole: string | null = null;
+let cachedActorName: string | null = null;
 
-  const userEmail = currentUser.email || 'unauthenticated_user';
+export function setAuditActorContext(role: string | null, name?: string | null): void {
+  cachedActorRole = role && role.trim() ? role.trim().slice(0, 60) : null;
+  cachedActorName = name && name.trim() ? name.trim().slice(0, 120) : null;
+}
+
+export function buildAuditLogPayload(params: AuditLogParam): { logId: string; logData: Record<string, unknown> } | null {
+  const currentUser = auth.currentUser;
+  if (!currentUser || !currentUser.email) return null;
+
+  const userEmail = currentUser.email;
   const uid = currentUser.uid;
   const logId = `LOG-${crypto.randomUUID()}`;
+  const resolvedActorRole =
+    typeof params.actorRole === 'string' && params.actorRole.trim()
+      ? params.actorRole.trim().slice(0, 60)
+      : cachedActorRole;
+  const resolvedActorName = (
+    params.actorName ||
+    cachedActorName ||
+    currentUser.displayName ||
+    userEmail
+  ).slice(0, 120);
 
-  const logData: Record<string, any> = {
+  const logData: Record<string, unknown> = {
     id: logId,
     uid,
     timestamp: serverTimestamp(),
     user: userEmail,
-    actorName: (params.actorName || currentUser.displayName || userEmail).slice(0, 120),
-    actorRole: (params.actorRole || 'Member').slice(0, 60),
+    actorName: resolvedActorName,
+    actorRole: resolvedActorRole ?? null,
     module: (params.module || params.collection).slice(0, 64),
     collection: params.collection.slice(0, 64),
     recordId: params.recordId.slice(0, 128),
@@ -108,8 +130,8 @@ export const auditService = {
 
       await setDoc(doc(db, 'audit_logs', built.logId), built.logData);
       return { success: true, logId: built.logId };
-    } catch (error: any) {
-      const errMsg = error?.message || 'Gagal menulis log audit ke Firestore.';
+    } catch (error: unknown) {
+      const errMsg = error instanceof Error ? error.message : 'Gagal menulis log audit ke Firestore.';
       logger.error('Gagal menulis log audit:', error);
       triggerToast(`Transaksi data tersimpan, namun PENCATATAN AUDIT GAGAL: ${errMsg}`, 'warning');
       return { success: false, error: errMsg };

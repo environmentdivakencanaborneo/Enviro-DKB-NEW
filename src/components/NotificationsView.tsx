@@ -4,9 +4,10 @@
  */
 
 import React, { useState } from 'react';
-import ModalPortal from './ModalPortal';
+import Modal from './Modal';
 import { AlertNotification } from '../types';
 import { formatTimestamp } from '../utils/dateUtils';
+import { triggerToast } from '../utils/errorHandler';
 import { 
   Bell, 
   CheckCheck, 
@@ -166,44 +167,47 @@ export default function NotificationsView({
         )}
       </div>
 
-      {deleteConfirm && (
-        <ModalPortal>
-          <div id="delete-confirm-modal-notif" className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
-            <div className="glass-panel rounded-2xl p-6 max-w-sm w-full text-text-hi text-left">
-              <h3 className="text-sm font-bold text-text-hi font-heading flex items-center gap-2">
-                <span className="p-1.5 rounded-lg bg-neon-red/10 border border-neon-red/30 text-neon-red">
-                  <Trash2 size={16} />
-                </span>
-                Konfirmasi Wipe Notifikasi
-              </h3>
-              <p className="text-xs text-text-mid mt-3 leading-relaxed">
-                Wipe seluruh histori notifikasi kepatuhan? Tindakan ini tidak dapat dibatalkan.
-              </p>
-              <div className="flex justify-end gap-2 mt-5">
-                <button
-                  onClick={() => setDeleteConfirm(false)}
-                  className="px-3.5 py-2 rounded-xl text-xs bg-bg-1 hover:bg-bg-2 border border-border-subtle text-text-mid hover:text-text-hi font-bold transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  onClick={async () => {
-                    setDeleteConfirm(false);
-                    try {
-                      await onClearAll();
-                    } catch (err: any) {
-                      alert('Gagal membersihkan log: ' + err.message);
-                    }
-                  }}
-                  className="px-3.5 py-2 rounded-xl text-xs bg-neon-red/15 hover:bg-neon-red/25 text-neon-red border border-neon-red/45 font-bold transition-colors cursor-pointer"
-                >
-                  Hapus Semua
-                </button>
-              </div>
-            </div>
-          </div>
-        </ModalPortal>
-      )}
+      <Modal
+        isOpen={deleteConfirm}
+        onClose={() => setDeleteConfirm(false)}
+        id="delete-confirm-modal-notif"
+        titleId="notif-delete-title"
+        maxWidthClass="max-w-sm"
+        panelClassName="p-6 text-left"
+      >
+        <h3 id="notif-delete-title" className="text-sm font-bold text-text-hi font-heading flex items-center gap-2">
+          <span className="p-1.5 rounded-lg bg-neon-red/10 border border-neon-red/30 text-neon-red">
+            <Trash2 size={16} />
+          </span>
+          Konfirmasi Wipe Notifikasi
+        </h3>
+        <p className="text-xs text-text-mid mt-3 leading-relaxed">
+          Wipe seluruh histori notifikasi kepatuhan? Tindakan ini tidak dapat dibatalkan.
+        </p>
+        <div className="flex justify-end gap-2 mt-5">
+          <button
+            type="button"
+            onClick={() => setDeleteConfirm(false)}
+            className="px-3.5 py-2 rounded-xl text-xs bg-bg-1 hover:bg-bg-2 border border-border-subtle text-text-mid hover:text-text-hi font-bold transition-colors cursor-pointer"
+          >
+            Batal
+          </button>
+          <button
+            type="button"
+            onClick={async () => {
+              setDeleteConfirm(false);
+              try {
+                await onClearAll();
+              } catch (err: any) {
+                triggerToast('Gagal membersihkan log: ' + (err?.message || 'Error'), 'error');
+              }
+            }}
+            className="px-3.5 py-2 rounded-xl text-xs bg-neon-red/15 hover:bg-neon-red/25 text-neon-red border border-neon-red/45 font-bold transition-colors cursor-pointer"
+          >
+            Hapus Semua
+          </button>
+        </div>
+      </Modal>
     </div>
   );
 }

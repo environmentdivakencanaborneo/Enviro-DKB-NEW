@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import ModalPortal from './ModalPortal';
+import Modal from './Modal';
 import { WqLocation } from '../types';
 import { wqLocationService } from '../services/wqLocationService';
 import { MapPin, Plus, X, Edit2, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
@@ -40,8 +40,6 @@ export default function WqLocationModal({
   const [editSource, setEditSource] = useState('');
   const [editDocSuffix, setEditDocSuffix] = useState('');
   const [editKelasAir, setEditKelasAir] = useState<'I' | 'II' | 'III' | 'IV'>('II');
-
-  if (!isOpen) return null;
 
   const handleStartEdit = (loc: WqLocation) => {
     setEditingId(loc.id);
@@ -119,9 +117,13 @@ export default function WqLocationModal({
   };
 
   return (
-    <ModalPortal>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-bg-0/75 backdrop-blur-md animate-fade-in">
-        <div className="glass-panel rounded-2xl shadow-2xl border border-border-neon w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden text-left">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="wq-location-modal-title"
+      maxWidthClass="max-w-2xl"
+      panelClassName="flex flex-col overflow-hidden text-left shadow-2xl"
+    >
           {/* Header */}
           <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-bg-2/60">
             <div className="flex items-center gap-2.5">
@@ -129,7 +131,7 @@ export default function WqLocationModal({
                 <MapPin className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-text-hi font-heading">
+                <h3 id="wq-location-modal-title" className="text-sm font-bold text-text-hi font-heading">
                   Kelola Master Titik Sampling Air Limbah
                 </h3>
                 <p className="text-[11px] text-text-mid">
@@ -138,8 +140,11 @@ export default function WqLocationModal({
               </div>
             </div>
             <button
+              type="button"
+              aria-label="Tutup kelola titik sampling"
+              title="Tutup (Esc)"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-text-low hover:text-text-hi hover:bg-bg-2 transition-colors cursor-pointer"
+              className="p-2 min-w-10 min-h-10 flex items-center justify-center rounded-lg text-text-low hover:text-text-hi hover:bg-bg-2 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -402,20 +407,22 @@ export default function WqLocationModal({
                               <button
                                 type="button"
                                 onClick={() => handleStartEdit(loc)}
-                                className="p-1.5 rounded-lg text-text-mid hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors cursor-pointer"
+                                className="p-2 min-w-9 min-h-9 flex items-center justify-center rounded-lg text-text-mid hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors cursor-pointer"
                                 title="Ubah Titik"
+                                aria-label={`Ubah titik ${loc.code}`}
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => handleToggleActive(loc)}
-                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
+                                className={`p-2 min-w-9 min-h-9 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
                                   loc.isActive
                                     ? 'text-neon-red hover:bg-neon-red/15'
                                     : 'text-neon-green hover:bg-neon-green/15'
                                 }`}
                                 title={loc.isActive ? 'Nonaktifkan Titik' : 'Aktifkan Titik'}
+                                aria-label={loc.isActive ? `Nonaktifkan titik ${loc.code}` : `Aktifkan titik ${loc.code}`}
                               >
                                 {loc.isActive ? (
                                   <XCircle className="w-3.5 h-3.5" />
@@ -444,8 +451,6 @@ export default function WqLocationModal({
               Tutup
             </button>
           </div>
-        </div>
-      </div>
-    </ModalPortal>
+    </Modal>
   );
 }

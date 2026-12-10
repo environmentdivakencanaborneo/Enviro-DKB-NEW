@@ -4,12 +4,13 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import Modal from './Modal';
 import { GoogleSyncConfig } from '../types';
 import { canAccessModule, isStrictAdmin, isSuperintendent, effectiveRole } from '../services/permissionService';
-import { ROLES, MANAGER_ASSIGNABLE_ROLES } from '../utils/roles';
+import { ROLES, MANAGER_ASSIGNABLE_ROLES, roleDocIdFor } from '../utils/roles';
+import { useFeatureFlags, saveFeatureFlags, type FeatureFlags } from '../services/featureFlagService';
 import {
   X,
-  HelpCircle,
   RefreshCw,
   User,
   Save,
@@ -26,7 +27,7 @@ import {
   FileJson,
   CheckCircle2,
 } from 'lucide-react';
-import { auth, db } from '../utils/firebaseAuth';
+import { auth, db, isAppCheckActive } from '../utils/firebaseAuth';
 import { useAuth } from '../services/authService';
 import {
   backupService,
@@ -39,8 +40,7 @@ import {
 } from '../services/backupService';
 import { BACKUP_INVENTORY, RESTORE_EXCLUDED_COLLECTIONS } from '../constants/collections';
 import { exportAllDataToXLSX } from '../services/exportService';
-import { collection, getDocs, doc, query, where, documentId, writeBatch, serverTimestamp } from 'firebase/firestore';
-import { auditService } from '../services/auditService';
+import { collection, getDocs, doc, query, where, writeBatch, serverTimestamp } from 'firebase/firestore';
 import {
   WastewaterData, RainfallData, NurseryData,
   ReclamationPlan, ReclamationGuarantee,
@@ -100,6 +100,10 @@ export default function SettingsModals({
   const [backupActionStatus, setBackupActionStatus] = useState<BackupStatus>({ status: 'idle', lastSynced: null });
   const [isRegeneratingVerify, setIsRegeneratingVerify] = useState(false);
   const [verifyRegenStatus, setVerifyRegenStatus] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
+  const featureFlags = useFeatureFlags();
+  const appCheckReady = isAppCheckActive();
+  const [savingFlagKey, setSavingFlagKey] = useState<keyof FeatureFlags | null>(null);
+  const [flagConfigStatus, setFlagConfigStatus] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   // Preview + Restore Flow state
   const [selectedSourceLabel, setSelectedSourceLabel] = useState<string | null>(null);
@@ -424,22 +428,22 @@ export default function SettingsModals({
     setRoleUpdateMsg(null);
     try {
       const batch = writeBatch(db);
-      const nowIso = new Date().toISOString();
+      const normalizedRoleId = roleDocIdFor(email);
 
       if (isStrictAdminUser) {
         const matchedUsersSnap = await getDocs(query(collection(db, 'users'), where('email', '==', email)));
         matchedUsersSnap.forEach((userDoc) => {
           batch.update(doc(db, 'users', userDoc.id), {
             role: newRole,
-            updatedAt: nowIso,
+            updatedAt: serverTimestamp(),
           });
         });
       }
 
       batch.set(
-        doc(db, 'roles', email),
+        doc(db, 'roles', normalizedRoleId),
         {
-          email,
+          email: normalizedRoleId,
           level: newRole,
           updatedAt: serverTimestamp(),
           updatedBy: auth.currentUser.email,
@@ -454,10 +458,10 @@ export default function SettingsModals({
         timestamp: serverTimestamp(),
         user: auth.currentUser.email,
         actorName: (profile?.fullName || profile?.name || auth.currentUser.email).slice(0, 120),
-        actorRole: profile?.role || (isStrictAdminUser ? 'Admin' : 'Environment Manager'),
+        actorRole: effectiveRole(profile) || (isStrictAdminUser ? 'Admin' : 'Environment Manager'),
         module: 'role_management',
         collection: 'roles',
-        recordId: email.slice(0, 128),
+        recordId: normalizedRoleId.slice(0, 128),
         action: 'role_change',
         details: `Changed role for ${email} from ${oldRole} to ${newRole}`.slice(0, 995),
         beforeData: { role: oldRole },
@@ -509,9 +513,9 @@ export default function SettingsModals({
         getDocs(collection(db, 'wastewater')),
         getDocs(collection(db, 'rainfall')),
         getDocs(collection(db, 'nursery')),
-        getDocs(query(collection(db, 'reclamation'), where(documentId(), '>=', 'RP-'), where(documentId(), '<', 'RP.'))),
+        getDocs(query(collection(db, 'reclamation'), where('id', '>=', 'RP-'), where('id', '<', 'RP.'))),
         canReadConfidential
-          ? getDocs(query(collection(db, 'reclamation'), where(documentId(), '>=', 'RG-'), where(documentId(), '<', 'RG.')))
+          ? getDocs(query(collection(db, 'reclamation'), where('id', '>=', 'RG-'), where('id', '<', 'RG.')))
           : Promise.resolve(null),
         getDocs(collection(db, 'waste_b3')),
         getDocs(collection(db, 'documents')),
@@ -571,21 +575,31 @@ export default function SettingsModals({
   return (
     <div id="settings-modals-container">
       {/* BACKUP, RESTORE & EXPORT MODAL */}
-      {syncModalOpen && (
-        <div id="google-sync-settings-modal" className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in text-text-mid">
-          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-3xl shadow-2xl space-y-5 text-left animate-slide-up max-h-[92vh] overflow-y-auto">
-
+      <Modal
+        isOpen={syncModalOpen}
+        onClose={() => setSyncModalOpen(false)}
+        id="google-sync-settings-modal"
+        titleId="sync-modal-title"
+        maxWidthClass="max-w-3xl"
+        panelClassName="rounded-3xl p-6 shadow-2xl space-y-5 text-left text-text-mid max-h-[92vh]"
+      >
             <div className="flex items-center justify-between pb-3.5 border-b border-border-subtle">
               <div className="flex items-center gap-2">
                 <Database className="text-neon-cyan h-5 w-5" />
-                <h3 className="text-sm font-bold uppercase tracking-wider text-text-hi font-heading">
+                <h3 id="sync-modal-title" className="text-sm font-bold uppercase tracking-wider text-text-hi font-heading">
                   Backup Terenkripsi (AES-256-GCM), Restore &amp; Ekspor Data
                 </h3>
+                <span className="px-1.5 py-0.5 rounded bg-bg-2 border border-border-subtle text-[10.5px] font-mono text-text-mid">
+                  v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '3.3.0'}
+                </span>
               </div>
               <button
                 id="sync-modal-close"
+                type="button"
+                aria-label="Tutup pengaturan backup"
+                title="Tutup (Esc)"
                 onClick={() => setSyncModalOpen(false)}
-                className="p-1.5 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi transition-colors cursor-pointer"
+                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi transition-colors cursor-pointer"
               >
                 <X className="h-4.5 w-4.5" />
               </button>
@@ -780,7 +794,7 @@ export default function SettingsModals({
                     )}
 
                     {isStrictAdminUser && (
-                      <div className="pt-3 border-t border-border-subtle space-y-2">
+                      <div className="pt-3 border-t border-border-subtle space-y-2.5">
                         <button
                           id="regenerate-verify-docs-btn"
                           type="button"
@@ -796,6 +810,89 @@ export default function SettingsModals({
                             {verifyRegenStatus.msg}
                           </p>
                         )}
+
+                        <div className="p-3 rounded-xl border border-border-neon bg-bg-0/70 space-y-2.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold text-text-hi flex items-center gap-1.5">
+                              <Shield className="h-3.5 w-3.5 text-neon-cyan" />
+                              Konfigurasi Keamanan Server &amp; App Check
+                            </span>
+                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${
+                              appCheckReady
+                                ? 'bg-neon-green/15 text-neon-green border-neon-green/40'
+                                : 'bg-neon-amber/15 text-neon-amber border-neon-amber/40'
+                            }`}>
+                              App Check: {appCheckReady ? 'Aktif' : 'Belum Aktif'}
+                            </span>
+                          </div>
+                          <p className="text-[10.5px] text-text-mid leading-relaxed">
+                            Flag <code className="font-mono text-text-hi">serverEvaluation</code> &amp; <code className="font-mono text-text-hi">serverEvidence</code> mewajibkan Firebase App Check aktif di klien agar Cloud Functions callable tidak menolak permintaan.
+                          </p>
+                          <div className="space-y-1.5">
+                            {(
+                              [
+                                { key: 'serverEvaluation', label: 'Evaluasi Baku Mutu Server (serverEvaluation)', requiresAppCheck: true },
+                                { key: 'serverEvidence', label: 'Penerbitan Evidence Server (serverEvidence)', requiresAppCheck: true },
+                                { key: 'roleClaims', label: 'Fallback Custom Claims (roleClaims)', requiresAppCheck: false },
+                              ] as const
+                            ).map((item) => {
+                              const enabled = featureFlags[item.key];
+                              const blockedOffToOn = !enabled && item.requiresAppCheck && !appCheckReady;
+                              return (
+                                <label
+                                  key={item.key}
+                                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-bg-1/50 border border-border-subtle text-[11px]"
+                                >
+                                  <span className="text-text-hi font-medium">{item.label}</span>
+                                  <button
+                                    type="button"
+                                    role="switch"
+                                    aria-checked={enabled}
+                                    aria-label={item.label}
+                                    disabled={savingFlagKey === item.key}
+                                    onClick={async () => {
+                                      setSavingFlagKey(item.key);
+                                      setFlagConfigStatus(null);
+                                      try {
+                                        const nextVal = !enabled;
+                                        await saveFeatureFlags({ [item.key]: nextVal });
+                                        setFlagConfigStatus({
+                                          type: 'success',
+                                          msg: `Flag ${item.key} berhasil ${nextVal ? 'diaktifkan' : 'dinonaktifkan'}.`,
+                                        });
+                                      } catch (err: any) {
+                                        setFlagConfigStatus({
+                                          type: 'error',
+                                          msg: err?.message || `Gagal memperbarui flag ${item.key}.`,
+                                        });
+                                      } finally {
+                                        setSavingFlagKey(null);
+                                      }
+                                    }}
+                                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition-colors cursor-pointer disabled:opacity-60 ${
+                                      enabled
+                                        ? 'bg-neon-green/20 text-neon-green border-neon-green/45'
+                                        : blockedOffToOn
+                                        ? 'bg-neon-amber/10 text-neon-amber border-neon-amber/40'
+                                        : 'bg-bg-0 text-text-mid border-border-subtle hover:border-border-neon'
+                                    }`}
+                                  >
+                                    {savingFlagKey === item.key ? 'Menyimpan...' : enabled ? 'AKTIF' : 'NONAKTIF'}
+                                  </button>
+                                </label>
+                              );
+                            })}
+                          </div>
+                          {flagConfigStatus && (
+                            <p className={`p-2 rounded-lg text-[10.5px] font-mono border ${
+                              flagConfigStatus.type === 'success'
+                                ? 'bg-neon-green/10 border-neon-green/35 text-neon-green'
+                                : 'bg-neon-red/10 border-neon-red/35 text-neon-red'
+                            }`}>
+                              {flagConfigStatus.msg}
+                            </p>
+                          )}
+                        </div>
                       </div>
                     )}
 
@@ -860,7 +957,7 @@ export default function SettingsModals({
                           <div key={file.id} className="p-2.5 border border-border-subtle rounded-xl flex items-center justify-between text-[11px] hover:border-border-neon bg-bg-0/60">
                             <div className="space-y-0.5 max-w-[70%]">
                               <p className="font-semibold text-text-hi truncate font-mono" title={file.name}>{file.name}</p>
-                              <div className="flex items-center gap-1 text-[9.5px] text-text-low font-mono tabular-nums">
+                              <div className="flex items-center gap-1 text-[10.5px] text-text-low font-mono tabular-nums">
                                 <Calendar className="h-3 w-3" />
                                 <span>{new Date(file.createdTime).toLocaleString('id-ID')}</span>
                               </div>
@@ -894,25 +991,38 @@ export default function SettingsModals({
                 Tutup
               </button>
             </div>
-          </div>
-        </div>
-      )}
+      </Modal>
 
       {/* PRE-RESTORE PREVIEW & EXECUTION DIALOG */}
-      {selectedSourceLabel && (
-        <div id="restore-confirm-dialog" className="fixed inset-0 bg-bg-0/80 backdrop-blur-md flex items-center justify-center p-4 z-[60] animate-fade-in text-text-mid">
-          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-2xl space-y-4 max-h-[92vh] overflow-y-auto">
+      <Modal
+        isOpen={Boolean(selectedSourceLabel)}
+        onClose={() => {
+          if (restoreProgress) return;
+          setSelectedSourceLabel(null);
+          setRawBackupObj(null);
+          setRestoreErrorReset();
+        }}
+        closeOnBackdrop={!restoreProgress}
+        id="restore-confirm-dialog"
+        titleId="restore-confirm-title"
+        zIndexClass="z-[60]"
+        maxWidthClass="max-w-2xl"
+        panelClassName="rounded-3xl p-6 space-y-4 text-left text-text-mid max-h-[92vh]"
+      >
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div>
-                <h3 className="text-text-hi font-heading font-bold uppercase tracking-wider text-sm">
+                <h3 id="restore-confirm-title" className="text-text-hi font-heading font-bold uppercase tracking-wider text-sm">
                   Pratinjau &amp; Verifikasi Pemulihan Database
                 </h3>
                 <p className="text-[11px] font-mono text-text-low">{selectedSourceLabel}</p>
               </div>
               <button
+                type="button"
+                aria-label="Tutup dialog pemulihan"
+                title="Tutup"
                 disabled={!!restoreProgress}
                 onClick={() => { setSelectedSourceLabel(null); setRawBackupObj(null); setRestoreErrorReset(); }}
-                className="p-1.5 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer"
+                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1172,23 +1282,31 @@ export default function SettingsModals({
                 </button>
               </div>
             )}
-          </div>
-        </div>
-      )}
+      </Modal>
 
       {/* USER PROFILE MODAL */}
-      {userModalOpen && (
-        <div id="user-profile-modal" className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-55 animate-fade-in text-text-mid">
-          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-md shadow-2xl space-y-5 text-left animate-slide-up max-h-[90vh] overflow-y-auto">
+      <Modal
+        isOpen={userModalOpen}
+        onClose={() => { if (!isSavingUser) setUserModalOpen(false); }}
+        closeOnBackdrop={!isSavingUser}
+        id="user-profile-modal"
+        titleId="user-profile-title"
+        zIndexClass="z-[55]"
+        maxWidthClass="max-w-md"
+        panelClassName="rounded-3xl p-6 shadow-2xl space-y-5 text-left text-text-mid"
+      >
             <div className="flex items-center justify-between pb-3.5 border-b border-border-subtle">
               <div className="flex items-center gap-2">
                 <User className="text-neon-cyan h-5 w-5" />
-                <h3 className="text-sm font-bold uppercase tracking-wider text-text-hi font-heading">Kelola Kredensial Pengawas</h3>
+                <h3 id="user-profile-title" className="text-sm font-bold uppercase tracking-wider text-text-hi font-heading">Kelola Kredensial Pengawas</h3>
               </div>
               <button
                 id="user-modal-close"
+                type="button"
+                aria-label="Tutup modal profil"
+                title="Tutup (Esc)"
                 onClick={() => setUserModalOpen(false)}
-                className="p-1.5 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi transition-colors cursor-pointer"
+                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi transition-colors cursor-pointer"
               >
                 <X className="h-4.5 w-4.5" />
               </button>
@@ -1331,9 +1449,7 @@ export default function SettingsModals({
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+      </Modal>
     </div>
   );
 }

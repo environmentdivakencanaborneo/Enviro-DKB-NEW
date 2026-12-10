@@ -212,8 +212,9 @@ export default function Header({
                 type="button"
                 onClick={() => onChangeTheme(id)}
                 aria-pressed={active}
+                aria-label={`Mode ${label}`}
                 title={`Mode ${label}`}
-                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 min-h-9 rounded-lg text-[11px] font-semibold transition-all cursor-pointer whitespace-nowrap ${
                   active
                     ? 'bg-neon-cyan/15 text-neon-cyan border border-neon-cyan/40 shadow-sm'
                     : 'text-text-mid hover:text-text-hi border border-transparent'
@@ -229,9 +230,12 @@ export default function Header({
         {/* Google Sync state connector */}
         <button
           id="header-sync-trigger"
+          type="button"
           onClick={onSync}
           disabled={backupStatus.status === 'syncing'}
-          className={`flex items-center gap-2 px-3 py-2 rounded-xl border text-xs font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 ${
+          aria-label="Sinkronisasi data ke Google Drive"
+          title="Sinkronisasi data ke Google Drive"
+          className={`flex items-center gap-2 px-3 py-2 min-h-10 rounded-xl border text-xs font-semibold cursor-pointer transition-all whitespace-nowrap shrink-0 ${
             backupStatus.status === 'synced'
               ? 'bg-neon-green/10 border-neon-green/35 text-neon-green hover:bg-neon-green/15'
               : backupStatus.status === 'syncing'
@@ -256,9 +260,11 @@ export default function Header({
         <div className="relative">
           <button
             id="notification-bell-trigger"
+            type="button"
             onClick={() => setShowNotifications(!showNotifications)}
             aria-label={`Notifikasi (${unreadCount} belum dibaca)`}
-            className="p-2.5 rounded-xl bg-bg-2 border border-border-neon hover:border-neon-cyan hover:text-neon-cyan transition-all text-text-mid relative cursor-pointer"
+            title={`Notifikasi (${unreadCount} belum dibaca)`}
+            className="p-2.5 min-w-10 min-h-10 flex items-center justify-center rounded-xl bg-bg-2 border border-border-neon hover:border-neon-cyan hover:text-neon-cyan transition-all text-text-mid relative cursor-pointer"
           >
             <Bell className="h-4 w-4" aria-hidden="true" />
             {unreadCount > 0 && (
@@ -362,8 +368,11 @@ export default function Header({
         {/* User profile dropdown button */}
         <button
           id="profile-header-trigger"
+          type="button"
           onClick={() => setUserModalOpen(true)}
-          className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-bg-2 border border-border-neon hover:border-neon-cyan cursor-pointer transition-all shrink-0"
+          aria-label="Pengaturan profil pengawas"
+          title="Pengaturan profil pengawas"
+          className="flex items-center gap-2 px-3 py-1.5 min-h-10 rounded-xl bg-bg-2 border border-border-neon hover:border-neon-cyan cursor-pointer transition-all shrink-0"
         >
           <div className="h-6 w-6 rounded-full bg-neon-cyan/15 border border-neon-cyan/40 flex items-center justify-center text-neon-cyan font-bold text-xs font-mono">
             {user?.name?.slice(0, 1).toUpperCase() || 'U'}

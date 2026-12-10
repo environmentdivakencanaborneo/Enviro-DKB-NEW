@@ -227,7 +227,7 @@ export default function DocumentsView({
                   <div className="flex flex-col lg:flex-row gap-5 justify-between">
                     <div className="flex-1 space-y-3.5">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-bg-2 border border-border-subtle text-neon-cyan">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-bg-2 border border-border-subtle text-neon-cyan">
                           {doc.type}
                         </span>
                         <StatusBadge status={docBadgeStatus} label={doc.status} size="xs" />
@@ -253,19 +253,19 @@ export default function DocumentsView({
                       
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-3.5 border-t border-border-subtle">
                         <div>
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider">Tgl Terbit</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider">Tgl Terbit</p>
                           <p className="text-xs font-mono tabular-nums font-semibold text-text-hi mt-1">{doc.issuedDate}</p>
                         </div>
                         <div>
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider">Berlaku S/D</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider">Berlaku S/D</p>
                           <p className={`text-xs font-mono tabular-nums font-semibold mt-1 ${isUrgent ? 'text-neon-red font-bold' : 'text-text-hi'}`}>{doc.expiryDate}</p>
                         </div>
                         <div>
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider">PIC Pemenuhan</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider">PIC Pemenuhan</p>
                           <p className="text-xs font-semibold text-text-hi mt-1">{doc.pic}</p>
                         </div>
                         <div>
-                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider">Dokumen Fisik</p>
+                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider">Dokumen Fisik</p>
                           {doc.documentUrl ? (
                             <a href={doc.documentUrl} target="_blank" rel="noreferrer" className="text-xs font-bold text-neon-cyan hover:underline flex items-center gap-1 mt-1">
                               <LinkIcon size={12}/> Lihat Dokumen →
@@ -332,11 +332,11 @@ export default function DocumentsView({
                  <div className="flex gap-4 items-center">
                    <div className="h-12 w-12 rounded-xl bg-bg-2 text-neon-cyan flex flex-col items-center justify-center shrink-0 border border-border-neon font-mono">
                      <span className="text-sm font-bold leading-tight tabular-nums">{new Date(ev.date).getDate()}</span>
-                     <span className="text-[9px] uppercase font-bold leading-none tracking-wide text-text-low">{new Date(ev.date).toLocaleString('id-ID', { month: 'short' })}</span>
+                     <span className="text-[10.5px] uppercase font-bold leading-none tracking-wide text-text-low">{new Date(ev.date).toLocaleString('id-ID', { month: 'short' })}</span>
                    </div>
                    <div>
                      <div className="flex items-center gap-2">
-                       <span className="text-[9px] font-bold uppercase bg-bg-2 text-neon-cyan border border-border-subtle px-2 py-0.5 rounded-full">{ev.type}</span>
+                       <span className="text-[10.5px] font-bold uppercase bg-bg-2 text-neon-cyan border border-border-subtle px-2 py-0.5 rounded-full">{ev.type}</span>
                        <StatusBadge
                          status={ev.status === 'Completed' ? 'Selesai' : 'Pending'}
                          label={ev.status === 'Completed' ? 'Selesai' : 'Pending'}

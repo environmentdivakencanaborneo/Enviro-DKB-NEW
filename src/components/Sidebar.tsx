@@ -13,7 +13,7 @@ import {
   RefreshCw,
   Search,
 } from 'lucide-react';
-import { GoogleSyncConfig } from '../types';
+import { GoogleSyncConfig, PermissionMatrixMap } from '../types';
 import DivaLogo from './DivaLogo';
 import MiningEnvIcon from './MiningEnvIcon';
 import { APP_MENU_GROUPS } from '../data/navigation';
@@ -29,6 +29,7 @@ interface SidebarProps {
   setSyncModalOpen: (open: boolean) => void;
   onLogout?: () => void;
   onOpenSearch?: () => void;
+  permissionMatrix?: PermissionMatrixMap | null;
 }
 
 export default function Sidebar({
@@ -39,6 +40,7 @@ export default function Sidebar({
   setSyncModalOpen,
   onLogout,
   onOpenSearch,
+  permissionMatrix,
 }: SidebarProps) {
   const [collapsed, setCollapsed] = useState(false);
   const { profile } = useAuth();
@@ -60,8 +62,9 @@ export default function Sidebar({
   // Auto-expand the group containing the active tab
   useEffect(() => {
     const activeGroup = APP_MENU_GROUPS.find((g) => g.items.some((i) => i.id === currentTab));
-    if (activeGroup && !expandedGroups[activeGroup.group]) {
+    if (activeGroup) {
       setExpandedGroups((prev) => {
+        if (prev[activeGroup.group]) return prev;
         const next = { ...prev, [activeGroup.group]: true };
         try {
           localStorage.setItem(storageKey, JSON.stringify(next));
@@ -87,7 +90,7 @@ export default function Sidebar({
 
   const filteredGroups = APP_MENU_GROUPS.map((group) => ({
     ...group,
-    items: group.items.filter((item) => canAccessModule(profile, item.id)),
+    items: group.items.filter((item) => canAccessModule(profile, item.id, permissionMatrix)),
   })).filter((group) => group.items.length > 0);
 
   return (
@@ -251,13 +254,13 @@ export default function Sidebar({
           <div className="bg-bg-2/80 p-3.5 rounded-2xl border border-border-neon space-y-3">
             <div>
               <div className="flex items-center justify-between mb-1.5">
-                <span className="text-[10px] font-semibold tracking-[0.14em] uppercase text-text-low">
-                  Sync Status
+                <span className="text-[10.5px] font-semibold tracking-[0.14em] uppercase text-text-low">
+                  Sync Status · v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '3.3.0'}
                 </span>
                 <button
                   id="sidebar-sync-settings"
                   onClick={() => setSyncModalOpen(true)}
-                  className="text-[10px] font-bold text-neon-cyan hover:underline tracking-wider transition-colors cursor-pointer uppercase font-mono"
+                  className="text-[10.5px] font-bold text-neon-cyan hover:underline tracking-wider transition-colors cursor-pointer uppercase font-mono"
                 >
                   CONFIG
                 </button>
@@ -297,7 +300,7 @@ export default function Sidebar({
                   <p className="text-[12.5px] font-semibold text-text-hi truncate leading-tight">
                     {user?.name || 'Administrator'}
                   </p>
-                  <span className="text-[9px] text-neon-green font-mono uppercase tracking-wider font-semibold truncate mt-0.5">
+                  <span className="text-[10.5px] text-neon-green font-mono uppercase tracking-wider font-semibold truncate mt-0.5">
                     {user?.role || 'ENV LEAD'}
                   </span>
                 </div>
@@ -306,8 +309,9 @@ export default function Sidebar({
               {onLogout && (
                 <button
                   id="sidebar-logout-btn"
+                  type="button"
                   onClick={onLogout}
-                  className="p-2 bg-bg-0 hover:bg-neon-red/15 text-text-mid hover:text-neon-red border border-border-subtle hover:border-neon-red/40 rounded-lg transition-all cursor-pointer flex items-center justify-center shrink-0"
+                  className="p-2 min-w-9 min-h-9 bg-bg-0 hover:bg-neon-red/15 text-text-mid hover:text-neon-red border border-border-subtle hover:border-neon-red/40 rounded-lg transition-all cursor-pointer flex items-center justify-center shrink-0"
                   title="Keluar dari Panel"
                   aria-label="Keluar dari Panel"
                 >

@@ -4,6 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
+import Modal from './Modal';
 import { 
   Users, 
   UserCheck, 
@@ -12,25 +13,15 @@ import {
   CheckCircle2, 
   XCircle, 
   Ban, 
-  RotateCcw, 
   KeyRound, 
   Trash2, 
   Search, 
-  Filter, 
   AlertTriangle, 
   ShieldAlert, 
-  UserPlus, 
   Check, 
   X, 
   Edit, 
-  Building2, 
-  Briefcase, 
-  MapPin, 
-  Calendar, 
   Activity,
-  FileText,
-  Lock,
-  ChevronRight,
   Download
 } from 'lucide-react';
 import { 
@@ -39,19 +30,26 @@ import {
   onSnapshot, 
   doc, 
   updateDoc, 
-  setDoc, 
   getDocs,
   orderBy,
   limit,
+  startAfter,
   writeBatch,
-  serverTimestamp
+  serverTimestamp,
+  type QueryDocumentSnapshot,
+  type DocumentData,
 } from 'firebase/firestore';
 import { db } from '../utils/firebaseAuth';
 import { UserProfile } from '../types';
 import { useAuth } from '../services/authService';
-import { isAdmin as isAdminRole, isStrictAdmin } from '../services/permissionService';
+import {
+  isAdmin as isAdminRole,
+  isHardcodedModuleAllowed,
+  isStrictAdmin,
+  normalizeModuleKey,
+} from '../services/permissionService';
 import { auditService } from '../services/auditService';
-import { ROLES, MANAGER_ASSIGNABLE_ROLES } from '../utils/roles';
+import { ROLES, MANAGER_ASSIGNABLE_ROLES, roleDocIdFor } from '../utils/roles';
 import {
   classifyReconciliationRows,
   validateReconciliationCommitInput,
@@ -61,6 +59,7 @@ import {
 import { exportRoleReconciliationToXLSX } from '../services/exportService';
 import { getTimeMs, formatTimestamp } from '../utils/dateUtils';
 import { runSafeDataMigrations } from '../utils/migrations';
+import { permissionMatrixService, waterQualityPhotoService } from '../services/dbService';
 import { triggerToast as pushGlobalToast } from '../utils/errorHandler';
 import StatusBadge from './StatusBadge';
 import EmptyState from './EmptyState';
@@ -103,7 +102,8 @@ const MODULE_PERMISSIONS = [
   { key: 'import', label: 'Import Data' },
   { key: 'user_management', label: 'User Management' },
   { key: 'role_management', label: 'Role Management' },
-  { key: 'approval', label: 'Registration Approval' },
+  { key: 'registration_approval', label: 'Registration Approval' },
+  { key: 'backup_restore', label: 'Backup & Restore' },
   { key: 'standards_master', label: 'Master Baku Mutu & Konfigurasi' },
   { key: 'audit_log', label: 'Audit Log' },
 ];
@@ -126,6 +126,10 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
   const [rolesDocs, setRolesDocs] = useState<RoleDocRecord[]>([]);
   const [loadingRolesDocs, setLoadingRolesDocs] = useState(false);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
+  const [olderAuditLogs, setOlderAuditLogs] = useState<any[]>([]);
+  const [lastAuditDoc, setLastAuditDoc] = useState<QueryDocumentSnapshot<DocumentData> | null>(null);
+  const [hasMoreAudit, setHasMoreAudit] = useState(false);
+  const [loadingMoreAudit, setLoadingMoreAudit] = useState(false);
   const [loadingUsers, setLoadingUsers] = useState(true);
   const [loadingAudit, setLoadingAudit] = useState(true);
 
@@ -152,6 +156,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
   const [isConfirmExecuting, setIsConfirmExecuting] = useState(false);
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
   const [isMigrating, setIsMigrating] = useState(false);
+  const [isMigratingPhotos, setIsMigratingPhotos] = useState(false);
 
   // Permission Matrix State
   const [permissionMatrix, setPermissionMatrix] = useState<Record<string, Record<string, boolean>>>({});
@@ -226,18 +231,21 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     return () => unsubscribe();
   }, [canManageUsers]);
 
-  // Real-time listener for audit logs
+  // Real-time listener for newest 150 audit logs + cursor pagination
   useEffect(() => {
     if (activeTab === 'audit') {
       setLoadingAudit(true);
-      const q = query(collection(db, 'audit_logs'), limit(150));
+      setOlderAuditLogs([]);
+      const q = query(collection(db, 'audit_logs'), orderBy('timestamp', 'desc'), limit(150));
       const unsubscribe = onSnapshot(q, (snapshot) => {
         const logs: any[] = [];
         snapshot.forEach((docSnap) => {
           logs.push(docSnap.data());
         });
-        logs.sort((a, b) => getTimeMs(b.timestamp) - getTimeMs(a.timestamp));
         setAuditLogs(logs);
+        const lastVisible = snapshot.docs.length > 0 ? snapshot.docs[snapshot.docs.length - 1] : null;
+        setLastAuditDoc(lastVisible);
+        setHasMoreAudit(snapshot.docs.length === 150);
         setLoadingAudit(false);
       }, (err) => {
         console.error("Error fetching audit logs:", err);
@@ -247,51 +255,74 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     }
   }, [activeTab]);
 
-  // Load / initialize permission matrix and listen to real-time updates from /app_meta/permission_matrix
+  const handleLoadMoreAuditLogs = async () => {
+    if (!lastAuditDoc || loadingMoreAudit) return;
+    setLoadingMoreAudit(true);
+    try {
+      const nextQ = query(
+        collection(db, 'audit_logs'),
+        orderBy('timestamp', 'desc'),
+        startAfter(lastAuditDoc),
+        limit(150)
+      );
+      const snap = await getDocs(nextQ);
+      const batchLogs = snap.docs.map((d) => d.data());
+      setOlderAuditLogs((prev) => [...prev, ...batchLogs]);
+      if (snap.docs.length > 0) {
+        setLastAuditDoc(snap.docs[snap.docs.length - 1]);
+      }
+      setHasMoreAudit(snap.docs.length === 150);
+    } catch (err: any) {
+      console.error('Error loading older audit logs:', err);
+      pushGlobalToast('Gagal memuat halaman audit log berikutnya: ' + (err?.message || 'Error'), 'error');
+    } finally {
+      setLoadingMoreAudit(false);
+    }
+  };
+
+  const displayedAuditLogs = React.useMemo(
+    () => (olderAuditLogs.length > 0 ? [...auditLogs, ...olderAuditLogs] : auditLogs),
+    [auditLogs, olderAuditLogs]
+  );
+
+  // Load / initialize permission matrix and listen to real-time updates from /app_meta/permission_matrix (restrict-only)
   useEffect(() => {
-    const defaultMatrix: Record<string, Record<string, boolean>> = {};
-    AVAILABLE_ROLES.forEach(role => {
-      defaultMatrix[role] = {};
-      MODULE_PERMISSIONS.forEach(mod => {
-        if (role === 'Admin') {
-          defaultMatrix[role][mod.key] = true;
-        } else if (role === 'Environment Manager' || role === 'Environment Superintendent') {
-          defaultMatrix[role][mod.key] = mod.key !== 'user_management' && mod.key !== 'role_management';
-        } else if (role === 'Auditor') {
-          defaultMatrix[role][mod.key] = [
-            'dashboard', 'executive', 'proper_rkab', 'monitoring', 'amd_treatment', 'air_emission', 'evidence',
-            'reclamation', 'topsoil_erosion', 'biodiversity', 'documents', 'compliance_matrix',
-            'iadl_risk', 'findings', 'incidents', 'regulatory_watch', 'reports', 'audit_log'
-          ].includes(mod.key);
-        } else if (role === 'Foreman' || role === 'Operator') {
-          defaultMatrix[role][mod.key] = [
-            'dashboard', 'monitoring', 'amd_treatment', 'air_emission', 'evidence',
-            'reclamation', 'topsoil_erosion', 'biodiversity', 'waste', 'solid_waste',
-            'documents', 'compliance_matrix', 'iadl_risk', 'findings', 'incidents', 'reports'
-          ].includes(mod.key);
-        } else {
-          // Viewer
-          defaultMatrix[role][mod.key] = [
-            'dashboard', 'monitoring', 'amd_treatment', 'air_emission', 'reclamation',
-            'topsoil_erosion', 'biodiversity', 'waste', 'solid_waste', 'reports'
-          ].includes(mod.key);
-        }
+    const buildBaselineMatrix = () => {
+      const base: Record<string, Record<string, boolean>> = {};
+      AVAILABLE_ROLES.forEach(role => {
+        base[role] = {};
+        MODULE_PERMISSIONS.forEach(mod => {
+          base[role][mod.key] = isHardcodedModuleAllowed(role, mod.key);
+        });
       });
-    });
+      return base;
+    };
+
+    const defaultMatrix = buildBaselineMatrix();
     setPermissionMatrix(defaultMatrix);
 
-    const unsub = onSnapshot(doc(db, 'app_meta', 'permission_matrix'), (snap) => {
-      if (snap.exists()) {
-        const data = snap.data();
-        if (data?.matrix) {
-          setPermissionMatrix(prev => ({
-            ...defaultMatrix,
-            ...data.matrix
-          }));
-        }
+    const unsub = permissionMatrixService.subscribe((storedMatrix) => {
+      const merged = buildBaselineMatrix();
+      if (storedMatrix) {
+        AVAILABLE_ROLES.forEach(role => {
+          const roleStored = storedMatrix[role];
+          if (!roleStored) return;
+          MODULE_PERMISSIONS.forEach(mod => {
+            const baselineAllowed = isHardcodedModuleAllowed(role, mod.key);
+            if (!baselineAllowed) {
+              merged[role][mod.key] = false;
+              return;
+            }
+            const explicitVal =
+              roleStored[mod.key] ??
+              (mod.key === 'registration_approval' ? roleStored['approval'] : undefined);
+            if (explicitVal === false) {
+              merged[role][mod.key] = false;
+            }
+          });
+        });
       }
-    }, (err) => {
-      console.warn("Could not read app_meta/permission_matrix:", err);
+      setPermissionMatrix(merged);
     });
 
     return () => unsub();
@@ -388,7 +419,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         const userRef = doc(db, 'users', row.uid);
         batch.update(userRef, {
           role: check.level,
-          updatedAt: new Date().toISOString(),
+          updatedAt: serverTimestamp(),
         });
       }
 
@@ -408,7 +439,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         timestamp: serverTimestamp(),
         user: currentUser.email,
         actorName,
-        actorRole: 'Admin',
+        actorRole: currentProfile?.role || (isStrictAdminUser ? 'Admin' : 'Environment Manager'),
         module: 'role_reconciliation',
         collection: 'roles',
         recordId: row.roleDocId.slice(0, 128),
@@ -497,14 +528,13 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     try {
       const batch = writeBatch(db);
       const userRef = doc(db, 'users', approveUserTarget.uid);
-      const nowIso = new Date().toISOString();
       const userUpdatePayload: Record<string, any> = {
         status: 'Active',
         isApproved: true,
         isActive: true,
         approvedBy: currentUser.email,
-        approvedAt: nowIso,
-        updatedAt: nowIso,
+        approvedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
       };
       if (isStrictAdminUser) {
         userUpdatePayload.role = selectedApproveRole;
@@ -513,10 +543,11 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       batch.update(userRef, userUpdatePayload);
 
       if (approveUserTarget.email) {
+        const normalizedRoleId = roleDocIdFor(approveUserTarget.email);
         batch.set(
-          doc(db, 'roles', approveUserTarget.email),
+          doc(db, 'roles', normalizedRoleId),
           {
-            email: approveUserTarget.email,
+            email: normalizedRoleId,
             level: selectedApproveRole,
             updatedAt: serverTimestamp(),
             updatedBy: currentUser.email,
@@ -571,9 +602,9 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         isApproved: false,
         isActive: false,
         rejectedBy: currentUser?.email || 'Admin',
-        rejectedAt: new Date().toISOString(),
+        rejectedAt: serverTimestamp(),
         rejectReason: rejectReason.trim(),
-        updatedAt: new Date().toISOString()
+        updatedAt: serverTimestamp()
       });
 
       await auditService.createLog({
@@ -601,16 +632,16 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     }
     try {
       const batch = writeBatch(db);
-      const nowIso = new Date().toISOString();
       batch.update(doc(db, 'users', u.uid), {
         status: 'Disabled',
         isApproved: false,
         isActive: false,
-        updatedAt: nowIso
+        updatedAt: serverTimestamp()
       });
       if (u.email) {
-        batch.set(doc(db, 'roles', u.email), {
-          email: u.email,
+        const normalizedRoleId = roleDocIdFor(u.email);
+        batch.set(doc(db, 'roles', normalizedRoleId), {
+          email: normalizedRoleId,
           level: 'Viewer',
           updatedAt: serverTimestamp(),
           updatedBy: currentUser.email,
@@ -650,7 +681,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         status: 'Active',
         isApproved: true,
         isActive: true,
-        updatedAt: new Date().toISOString()
+        updatedAt: serverTimestamp()
       });
       await auditService.createLog({
         collection: 'users',
@@ -676,7 +707,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         status: 'Suspended',
         isApproved: false,
         isActive: false,
-        updatedAt: new Date().toISOString()
+        updatedAt: serverTimestamp()
       });
       await auditService.createLog({
         collection: 'users',
@@ -708,6 +739,24 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     }
   };
 
+  const handleMigratePhotosToStorage = async () => {
+    if (!isStrictAdminUser) {
+      pushGlobalToast('Hanya Admin yang dapat memigrasikan foto ke Firebase Storage.', 'error');
+      return;
+    }
+    setIsMigratingPhotos(true);
+    try {
+      const res = await waterQualityPhotoService.migrateLegacyPhotosToStorage();
+      const summary = `Migrasi foto selesai: ${res.migrated} dipindah, ${res.skipped} dilewati dari ${res.scanned} dokumen${res.failed.length > 0 ? `, ${res.failed.length} gagal` : ''}.`;
+      triggerToast(summary);
+      pushGlobalToast(summary, res.failed.length > 0 ? 'warning' : 'success');
+    } catch (err: any) {
+      pushGlobalToast('Gagal migrasi foto ke Storage: ' + (err?.message || 'Unknown error'), 'error');
+    } finally {
+      setIsMigratingPhotos(false);
+    }
+  };
+
   const executeResetPassword = async (u: UserProfile) => {
     if (!u.email) return;
     try {
@@ -733,19 +782,19 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     }
     try {
       const batch = writeBatch(db);
-      const nowIso = new Date().toISOString();
       batch.update(doc(db, 'users', u.uid), {
         deleted: true,
         status: 'Deleted',
         isApproved: false,
         isActive: false,
-        deletedAt: nowIso,
+        deletedAt: serverTimestamp(),
         deletedBy: currentUser.email,
-        updatedAt: nowIso
+        updatedAt: serverTimestamp()
       });
       if (u.email) {
-        batch.set(doc(db, 'roles', u.email), {
-          email: u.email,
+        const normalizedRoleId = roleDocIdFor(u.email);
+        batch.set(doc(db, 'roles', normalizedRoleId), {
+          email: normalizedRoleId,
           level: 'Viewer',
           updatedAt: serverTimestamp(),
           updatedBy: currentUser.email,
@@ -809,16 +858,16 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     }
     try {
       const batch = writeBatch(db);
-      const nowIso = new Date().toISOString();
       if (isStrictAdminUser) {
         batch.update(doc(db, 'users', editRoleTarget.uid), {
           role: selectedNewRole,
-          updatedAt: nowIso,
+          updatedAt: serverTimestamp(),
         });
       }
       if (editRoleTarget.email) {
-        batch.set(doc(db, 'roles', editRoleTarget.email), {
-          email: editRoleTarget.email,
+        const normalizedRoleId = roleDocIdFor(editRoleTarget.email);
+        batch.set(doc(db, 'roles', normalizedRoleId), {
+          email: normalizedRoleId,
           level: selectedNewRole,
           updatedAt: serverTimestamp(),
           updatedBy: currentUser.email,
@@ -855,20 +904,26 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       pushGlobalToast('Hanya Strict Admin yang dapat mengubah matriks izin aplikasi.', 'error');
       return;
     }
+    if (role === 'Admin') {
+      pushGlobalToast('Kolom peran Admin terkunci aktif untuk seluruh modul dan tidak dapat dibatasi.', 'warning');
+      return;
+    }
+    const normalizedKey = normalizeModuleKey(modKey);
+    const typedRole = role as typeof AVAILABLE_ROLES[number];
+    if (!isHardcodedModuleAllowed(typedRole, normalizedKey)) {
+      pushGlobalToast('Akses dasar peran ini dibatasi oleh Firestore Rules dan tidak dapat dibuka dari matriks UI.', 'warning');
+      return;
+    }
     const nextMatrix = {
       ...permissionMatrix,
       [role]: {
         ...permissionMatrix[role],
-        [modKey]: !permissionMatrix[role]?.[modKey]
+        [normalizedKey]: !permissionMatrix[role]?.[normalizedKey]
       }
     };
     setPermissionMatrix(nextMatrix);
     try {
-      await setDoc(doc(db, 'app_meta', 'permission_matrix'), {
-        matrix: nextMatrix,
-        updatedAt: new Date().toISOString(),
-        updatedBy: currentUser?.email || 'Admin'
-      }, { merge: true });
+      await permissionMatrixService.save(nextMatrix);
     } catch (err: any) {
       console.error("Gagal menyimpan matriks izin:", err);
       pushGlobalToast("Gagal menyimpan matriks izin: " + (err?.message || 'Permission denied'), 'error');
@@ -1166,6 +1221,17 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
               >
                 {isMigrating ? 'Migrasi...' : 'Migrasi Aman Data'}
               </button>
+              {isStrictAdminUser && (
+                <button
+                  type="button"
+                  disabled={isMigratingPhotos}
+                  onClick={handleMigratePhotosToStorage}
+                  className="px-3 py-2 bg-bg-1 hover:bg-bg-2 border border-neon-amber/50 text-neon-amber text-xs font-bold rounded-xl cursor-pointer disabled:opacity-50"
+                  title="Pindahkan lampiran foto sampling lama (base64 dataUrl) dari Firestore ke Firebase Storage"
+                >
+                  {isMigratingPhotos ? 'Migrasi Foto...' : 'Migrasi Foto ke Storage'}
+                </button>
+              )}
             </div>
           </div>
 
@@ -1353,11 +1419,35 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
             <div>
               <h2 className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
                 <ShieldCheck className="w-5 h-5 text-neon-cyan" />
-                Matriks Hak Akses & Peranan (RBAC)
+                Matriks Hak Akses &amp; Visibilitas Modul (RBAC — Restrict-Only)
               </h2>
               <p className="text-xs text-text-mid">
-                Konfigurasi otorisasi modul aplikasi berdasarkan peranan jabatan teknis dan manajerial.
+                Konfigurasi visibilitas modul UI per peran menggunakan dokumen <code className="font-mono text-neon-cyan">app_meta/permission_matrix</code>.
               </p>
+            </div>
+            {isStrictAdminUser && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await permissionMatrixService.reset();
+                    triggerToast('Matriks dikembalikan ke default RBAC bawaan.');
+                  } catch (err: any) {
+                    pushGlobalToast('Gagal mereset matriks izin: ' + (err?.message || 'Error'), 'error');
+                  }
+                }}
+                className="px-3.5 py-2 bg-bg-1 border border-border-neon hover:border-neon-cyan text-xs font-semibold text-text-hi rounded-xl cursor-pointer shrink-0"
+              >
+                Reset ke Default RBAC
+              </button>
+            )}
+          </div>
+
+          <div className="bg-neon-amber/10 border border-neon-amber/35 rounded-2xl p-4 flex items-start gap-3 text-left">
+            <ShieldAlert className="w-5 h-5 text-neon-amber shrink-0 mt-0.5" />
+            <div className="text-xs text-text-mid leading-relaxed">
+              <strong className="text-neon-amber uppercase block mb-0.5">Otoritas Keamanan Database Ditegakkan Firestore Rules</strong>
+              Matriks ini bekerja dalam mode <strong className="text-text-hi">restrict-only</strong> untuk membatasi visibilitas menu/modul di antarmuka pengguna. Hak tambah/ubah/hapus dikendalikan Firestore Rules dan tidak berubah melalui matriks ini.
             </div>
           </div>
 
@@ -1377,25 +1467,35 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                 {MODULE_PERMISSIONS.map(mod => (
                   <tr key={mod.key}>
                     <td className="pl-4 font-bold text-text-hi">
-                      {mod.label}
+                      <div>{mod.label}</div>
+                      <div className="text-[10px] font-mono text-text-low font-normal">{mod.key}</div>
                     </td>
                     {AVAILABLE_ROLES.map(role => {
-                      const isAllowed = permissionMatrix[role]?.[mod.key] ?? false;
+                      const baselineAllowed = isHardcodedModuleAllowed(role, mod.key);
+                      const isCriticalAdminLock = role === 'Admin';
+                      const isAllowed = isCriticalAdminLock
+                        ? true
+                        : baselineAllowed && (permissionMatrix[role]?.[mod.key] ?? true);
+                      const canToggleCell = isStrictAdminUser && baselineAllowed && !isCriticalAdminLock;
                       return (
                         <td key={role} className="text-center">
                           <button
                             type="button"
-                            disabled={!isStrictAdminUser}
+                            disabled={!canToggleCell}
                             onClick={() => togglePermission(role, mod.key)}
-                            className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed ${
+                            className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                               isAllowed
                                 ? 'bg-neon-green/15 text-neon-green border border-neon-green/40 hover:bg-neon-green/25 shadow-glow-green'
                                 : 'bg-bg-0/60 text-text-low border border-border-subtle hover:bg-bg-2 hover:text-text-mid'
                             }`}
                             title={
-                              !isStrictAdminUser
+                              !baselineAllowed
+                                ? 'Dibatasi oleh aturan dasar peran & Firestore Rules'
+                                : isCriticalAdminLock
+                                ? 'Kolom Admin terkunci aktif untuk seluruh modul'
+                                : !isStrictAdminUser
                                 ? 'Hanya Strict Admin yang dapat mengubah matriks izin'
-                                : `${role}: ${isAllowed ? 'Diizinkan' : 'Dilarang'}`
+                                : `${role}: ${isAllowed ? 'Ditampilkan (klik untuk batasi)' : 'Dibatasi (klik untuk aktifkan)'}`
                             }
                           >
                             {isAllowed ? <Check className="w-4 h-4 font-bold" /> : <X className="w-3.5 h-3.5" />}
@@ -1425,7 +1525,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
               </p>
             </div>
             <span className="text-xs text-text-mid font-mono tabular-nums">
-              Total Log: <strong className="text-neon-green">{auditLogs.length}</strong>
+              Ditampilkan: <strong className="text-neon-green">{displayedAuditLogs.length}</strong> log
             </span>
           </div>
 
@@ -1440,59 +1540,74 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
 
           {loadingAudit ? (
             <TableSkeleton columns={6} rows={6} />
-          ) : auditLogs.length === 0 ? (
+          ) : displayedAuditLogs.length === 0 ? (
             <EmptyState
               icon={Activity}
               title="Belum Ada Data Audit Log"
               description="Belum ada aktivitas keamanan atau autentikasi yang tercatat."
             />
           ) : (
-            <div className="overflow-x-auto rounded-2xl border border-border-neon bg-bg-1/40">
-              <table className="neon-table font-mono">
-                <thead>
-                  <tr>
-                    <th className="pl-4">Timestamp</th>
-                    <th>User Executed</th>
-                    <th>Modul / Koleksi</th>
-                    <th>Tipe Aksi</th>
-                    <th className="pr-4">Detail &amp; Alasan Koreksi</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {auditLogs.map((log, idx) => (
-                    <tr key={log.id || idx} className="text-[11px]">
-                      <td className="pl-4 text-text-mid whitespace-nowrap tabular-nums">
-                        {formatTimestamp(log.timestamp, 'id-ID')}
-                      </td>
-                      <td>
-                        <div className="text-neon-cyan font-semibold">{log.user || 'system'}</div>
-                        {log.actorRole && <div className="text-[10px] text-text-low font-sans">{log.actorRole}</div>}
-                      </td>
-                      <td className="text-text-mid">
-                        <div className="text-text-hi font-semibold">{log.module || log.collection || '-'}</div>
-                        <div className="text-[10px] text-text-low">{log.collection || '-'} · {log.recordId || '-'}</div>
-                      </td>
-                      <td>
-                        <span className={
-                          log.action === 'insert' ? 'badge-safe' :
-                          log.action === 'delete' ? 'badge-exceeded' :
-                          'badge-monitored'
-                        }>
-                          {log.action?.toUpperCase() || 'INFO'}
-                        </span>
-                      </td>
-                      <td className="pr-4 text-text-hi font-sans">
-                        <div>{log.details}</div>
-                        {log.correctionReason && (
-                          <div className="mt-1 text-[10px] text-neon-amber font-mono">
-                            Alasan koreksi: {log.correctionReason}
-                          </div>
-                        )}
-                      </td>
+            <div className="space-y-3">
+              <div className="overflow-x-auto rounded-2xl border border-border-neon bg-bg-1/40">
+                <table className="neon-table font-mono">
+                  <thead>
+                    <tr>
+                      <th className="pl-4">Timestamp</th>
+                      <th>User Executed</th>
+                      <th>Modul / Koleksi</th>
+                      <th>Tipe Aksi</th>
+                      <th className="pr-4">Detail &amp; Alasan Koreksi</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody>
+                    {displayedAuditLogs.map((log, idx) => (
+                      <tr key={log.id || idx} className="text-[11px]">
+                        <td className="pl-4 text-text-mid whitespace-nowrap tabular-nums">
+                          {formatTimestamp(log.timestamp, 'id-ID')}
+                        </td>
+                        <td>
+                          <div className="text-neon-cyan font-semibold">{log.user || 'system'}</div>
+                          {log.actorRole && <div className="text-[10.5px] text-text-low font-sans">{log.actorRole}</div>}
+                        </td>
+                        <td className="text-text-mid">
+                          <div className="text-text-hi font-semibold">{log.module || log.collection || '-'}</div>
+                          <div className="text-[10.5px] text-text-low">{log.collection || '-'} · {log.recordId || '-'}</div>
+                        </td>
+                        <td>
+                          <span className={
+                            log.action === 'insert' ? 'badge-safe' :
+                            log.action === 'delete' ? 'badge-exceeded' :
+                            'badge-monitored'
+                          }>
+                            {log.action?.toUpperCase() || 'INFO'}
+                          </span>
+                        </td>
+                        <td className="pr-4 text-text-hi font-sans">
+                          <div>{log.details}</div>
+                          {log.correctionReason && (
+                            <div className="mt-1 text-[10.5px] text-neon-amber font-mono">
+                              Alasan koreksi: {log.correctionReason}
+                            </div>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              {hasMoreAudit && (
+                <div className="flex justify-center pt-1">
+                  <button
+                    type="button"
+                    onClick={handleLoadMoreAuditLogs}
+                    disabled={loadingMoreAudit}
+                    className="px-4 py-2 rounded-xl border border-border-neon bg-bg-1 hover:border-neon-cyan text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed transition-colors"
+                  >
+                    {loadingMoreAudit ? 'Memuat 150 log berikutnya...' : 'Muat 150 berikutnya'}
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1675,17 +1790,26 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       )}
 
       {/* DIALOG 1: APPROVE USER MODAL */}
-      {approveUserTarget && (
-        <div className="fixed inset-0 z-50 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-md space-y-5 shadow-2xl animate-fade-in text-left">
+      <Modal
+        isOpen={Boolean(approveUserTarget)}
+        onClose={() => setApproveUserTarget(null)}
+        titleId="admin-approve-user-title"
+        maxWidthClass="max-w-md"
+        panelClassName="rounded-3xl p-6 space-y-5 shadow-2xl text-left"
+      >
+        {approveUserTarget && (
+          <>
             <div className="flex justify-between items-center border-b border-border-subtle pb-3">
-              <h3 className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
+              <h3 id="admin-approve-user-title" className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
                 <CheckCircle2 className="w-5 h-5 text-neon-green" />
                 Approve User Registration
               </h3>
               <button 
+                type="button"
+                aria-label="Tutup dialog"
+                title="Tutup (Esc)"
                 onClick={() => setApproveUserTarget(null)}
-                className="p-1 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer transition-colors"
+                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1747,22 +1871,31 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                 Approve User
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
 
       {/* DIALOG 2: REJECT USER MODAL */}
-      {rejectUserTarget && (
-        <div className="fixed inset-0 z-50 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glass-panel border border-neon-red/45 shadow-glow-red rounded-3xl p-6 w-full max-w-md space-y-5 animate-fade-in text-left">
+      <Modal
+        isOpen={Boolean(rejectUserTarget)}
+        onClose={() => setRejectUserTarget(null)}
+        titleId="admin-reject-user-title"
+        maxWidthClass="max-w-md"
+        panelClassName="border-neon-red/45 shadow-glow-red rounded-3xl p-6 space-y-5 text-left"
+      >
+        {rejectUserTarget && (
+          <>
             <div className="flex justify-between items-center border-b border-border-subtle pb-3">
-              <h3 className="text-base font-bold text-neon-red font-heading flex items-center gap-2">
+              <h3 id="admin-reject-user-title" className="text-base font-bold text-neon-red font-heading flex items-center gap-2">
                 <XCircle className="w-5 h-5" />
                 Tolak Pendaftaran User
               </h3>
               <button 
+                type="button"
+                aria-label="Tutup dialog"
+                title="Tutup (Esc)"
                 onClick={() => setRejectUserTarget(null)}
-                className="p-1 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer transition-colors"
+                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1803,22 +1936,31 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                 Konfirmasi Tolak
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
 
       {/* DIALOG 3: EDIT ROLE MODAL */}
-      {editRoleTarget && (
-        <div className="fixed inset-0 z-50 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-md space-y-5 shadow-2xl animate-fade-in text-left">
+      <Modal
+        isOpen={Boolean(editRoleTarget)}
+        onClose={() => setEditRoleTarget(null)}
+        titleId="admin-edit-role-title"
+        maxWidthClass="max-w-md"
+        panelClassName="rounded-3xl p-6 space-y-5 shadow-2xl text-left"
+      >
+        {editRoleTarget && (
+          <>
             <div className="flex justify-between items-center border-b border-border-subtle pb-3">
-              <h3 className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
+              <h3 id="admin-edit-role-title" className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
                 <Edit className="w-5 h-5 text-neon-cyan" />
                 Ubah Peran Hak Akses (Role)
               </h3>
               <button 
+                type="button"
+                aria-label="Tutup dialog"
+                title="Tutup (Esc)"
                 onClick={() => setEditRoleTarget(null)}
-                className="p-1 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer transition-colors"
+                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1865,16 +2007,23 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                 Simpan Perubahan Role
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
 
       {/* DIALOG 4: KONFIRMASI AKSI PENGGUNA (DISABLE / RESET PASSWORD / SOFT DELETE) */}
-      {confirmAction && (
-        <div className="fixed inset-0 z-50 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4">
-          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-md space-y-5 shadow-2xl animate-fade-in text-left">
+      <Modal
+        isOpen={Boolean(confirmAction)}
+        onClose={() => { if (!isConfirmExecuting) setConfirmAction(null); }}
+        closeOnBackdrop={!isConfirmExecuting}
+        titleId="admin-confirm-action-title"
+        maxWidthClass="max-w-md"
+        panelClassName="rounded-3xl p-6 space-y-5 shadow-2xl text-left"
+      >
+        {confirmAction && (
+          <>
             <div className="flex justify-between items-center border-b border-border-subtle pb-3">
-              <h3 className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
+              <h3 id="admin-confirm-action-title" className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
                 <AlertTriangle className="w-5 h-5 text-neon-amber" />
                 {confirmAction.type === 'disable'
                   ? 'Nonaktifkan Akses Pengguna'
@@ -1884,9 +2033,11 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
               </h3>
               <button
                 type="button"
+                aria-label="Tutup dialog konfirmasi"
+                title="Tutup"
                 disabled={isConfirmExecuting}
                 onClick={() => setConfirmAction(null)}
-                className="p-1 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer transition-colors"
+                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer transition-colors"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -1924,9 +2075,9 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                 {isConfirmExecuting ? 'Memproses...' : 'Konfirmasi'}
               </button>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </Modal>
 
     </div>
   );

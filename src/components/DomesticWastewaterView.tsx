@@ -48,6 +48,9 @@ interface DomesticWastewaterViewProps {
   canOpenStandardsMaster?: boolean;
   onOpenStandardsMaster?: () => void;
   onUnauthorizedAction: (action: string) => void;
+  hasMoreOlder?: boolean;
+  isLoadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 
 export default function DomesticWastewaterView({
@@ -60,6 +63,9 @@ export default function DomesticWastewaterView({
   canOpenStandardsMaster = false,
   onOpenStandardsMaster,
   onUnauthorizedAction,
+  hasMoreOlder = true,
+  isLoadingOlder = false,
+  onLoadOlder,
 }: DomesticWastewaterViewProps) {
   const featureFlags = useFeatureFlags();
   const [searchQuery, setSearchQuery] = useState('');
@@ -510,7 +516,7 @@ export default function DomesticWastewaterView({
                         label={item.evaluationStatus || item.complianceStatus || 'Menunggu evaluasi server'}
                       />
                       {item.evaluationReason && (
-                        <span className="block text-[9px] text-text-low mt-0.5 max-w-[160px] truncate mx-auto">
+                        <span className="block text-[10.5px] text-text-low mt-0.5 max-w-[160px] truncate mx-auto">
                           {item.evaluationReason}
                         </span>
                       )}
@@ -519,7 +525,7 @@ export default function DomesticWastewaterView({
                         if (!liveEval.isStale) return null;
                         return (
                           <span
-                            className="block text-[9px] text-neon-amber font-semibold mt-0.5 max-w-[180px] truncate mx-auto"
+                            className="block text-[10.5px] text-neon-amber font-semibold mt-0.5 max-w-[180px] truncate mx-auto"
                             title={`Evaluasi tersimpan: ${liveEval.storedConclusion} → Evaluasi baku mutu saat ini: ${liveEval.live.overall}`}
                           >
                             Baku mutu diperbarui · Live: {liveEval.live.overall}
@@ -557,6 +563,21 @@ export default function DomesticWastewaterView({
             </table>
           )}
         </div>
+        {onLoadOlder && hasMoreOlder && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px] text-text-low">
+              Tampilan awal memuat 12 bulan terakhir. Muat data historis sebelum periode tersebut jika diperlukan.
+            </span>
+            <button
+              type="button"
+              disabled={isLoadingOlder}
+              onClick={onLoadOlder}
+              className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
+            >
+              {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
+            </button>
+          </div>
+        )}
       </div>
 
       {showModal && (

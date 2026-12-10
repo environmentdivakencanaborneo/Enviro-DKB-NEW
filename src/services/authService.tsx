@@ -21,12 +21,19 @@ import {
 } from 'firebase/auth';
 import { doc, getDoc, setDoc, updateDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../utils/firebaseAuth';
-import { UserProfile } from '../types';
-import { canWrite } from './permissionService';
-import { auditService } from './auditService';
-import { normalizeRole } from '../utils/roles';
+import { FirestoreTimestampValue, UserProfile } from '../types';
+import { canWrite, isActiveApproved } from './permissionService';
+import { auditService, setAuditActorContext } from './auditService';
+import {
+  isBreakGlassEmail,
+  resolveAuthoritativeRole,
+  roleDocIdFor,
+  hasUsableClaimRole,
+  normalizeRole,
+} from '../utils/roles';
 import { clearAllUserCaches } from '../utils/googleSync';
 import { getCachedFeatureFlags } from './featureFlagService';
+import { getTimeMs } from '../utils/dateUtils';
 
 export interface RegisterUserData {
   fullName: string;
@@ -130,33 +137,48 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       );
 
       if (userDoc.exists()) {
-        const data = userDoc.data() as any;
-        
-        let effectiveUserRole = 'Viewer';
-        const email = firebaseUser.email || data.email;
+        const data = userDoc.data() as Partial<UserProfile> & {
+          deleted?: boolean;
+          createdAt?: FirestoreTimestampValue;
+          updatedAt?: FirestoreTimestampValue;
+        };
+        const email = firebaseUser.email || data.email || '';
         const flags = getCachedFeatureFlags();
-        let resolvedFromClaim = false;
-        if (flags.roleClaims) {
+
+        let roleDocLevel: unknown = undefined;
+        if (!isBreakGlassEmail(email) && email) {
+          const lowerId = roleDocIdFor(email);
+          try {
+            let roleDoc = await getDoc(doc(db, 'roles', lowerId));
+            if (!roleDoc.exists() && email.trim() !== lowerId) {
+              roleDoc = await getDoc(doc(db, 'roles', email.trim()));
+            }
+            if (roleDoc.exists()) {
+              roleDocLevel = roleDoc.data()?.level;
+            }
+          } catch {
+            // non-fatal, fallback ke custom claim (jika aktif) atau Viewer
+          }
+        }
+
+        let claimsRole: unknown = undefined;
+        if (!isBreakGlassEmail(email) && !roleDocLevel && flags.roleClaims) {
           try {
             const idTokenRes = await firebaseUser.getIdTokenResult();
-            if (typeof idTokenRes.claims?.role === 'string' && idTokenRes.claims.role.trim()) {
-              effectiveUserRole = idTokenRes.claims.role;
-              resolvedFromClaim = true;
+            if (hasUsableClaimRole(idTokenRes.claims)) {
+              claimsRole = idTokenRes.claims.role;
             }
           } catch {
-            // fallback ke /roles/{email}
+            // non-fatal
           }
         }
-        if (!resolvedFromClaim && email) {
-          try {
-            const roleDoc = await getDoc(doc(db, 'roles', email));
-            if (roleDoc.exists() && roleDoc.data()?.level) {
-              effectiveUserRole = roleDoc.data().level;
-            }
-          } catch {
-            // non-fatal, default tetap Viewer (sumber peran tunggal /roles)
-          }
-        }
+
+        const effectiveUserRole = resolveAuthoritativeRole({
+          email,
+          roleDocLevel,
+          claimsRole,
+          roleClaimsEnabled: flags.roleClaims,
+        });
 
         const blockedStatuses = ['Disabled', 'Deleted', 'Rejected', 'Pending', 'Suspended'];
         const isBlocked =
@@ -171,8 +193,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           ? false
           : data.isActive !== false && data.deleted !== true;
 
-        const createdAtStr = data.createdAt?.toDate ? data.createdAt.toDate().toISOString() : (typeof data.createdAt === 'string' ? data.createdAt : new Date().toISOString());
-        const updatedAtStr = data.updatedAt?.toDate ? data.updatedAt.toDate().toISOString() : (typeof data.updatedAt === 'string' ? data.updatedAt : new Date().toISOString());
+        const createdAtMs = getTimeMs(data.createdAt);
+        const updatedAtMs = getTimeMs(data.updatedAt);
+        const createdAtStr = createdAtMs > 0 ? new Date(createdAtMs).toISOString() : new Date().toISOString();
+        const updatedAtStr = updatedAtMs > 0 ? new Date(updatedAtMs).toISOString() : new Date().toISOString();
 
         const updatedProfile: UserProfile = {
           ...data,
@@ -191,6 +215,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           updatedAt: updatedAtStr
         };
         
+        setAuditActorContext(updatedProfile.role, updatedProfile.fullName);
         setProfile(updatedProfile);
         setIsNewUser(false);
         setAuthError(null);
@@ -229,29 +254,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           "Gagal membuat dokumen pengguna baru di Firestore (timeout)."
         );
 
-        await auditService.createLog({
-          collection: 'users',
-          module: 'auth',
-          recordId: firebaseUser.uid,
-          action: 'insert',
-          details: `REGISTER_USER auto-created on auth check: ${firebaseUser.email}`
-        }).catch(() => {});
-
         const defaultProfileState: UserProfile = {
           ...defaultFirestoreData,
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         };
 
+        setAuditActorContext(defaultProfileState.role, defaultProfileState.fullName);
         setProfile(defaultProfileState);
         setIsNewUser(false);
         setAuthError(null);
         return defaultProfileState;
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Error fetching/creating user profile in Firestore:", error);
-      const errMsg = error?.message || "Gagal memuat profil pengguna dari Firestore.";
+      const errMsg = error instanceof Error ? error.message : "Gagal memuat profil pengguna dari Firestore.";
       setAuthError(errMsg);
+      setAuditActorContext(null, null);
       setProfile(null);
       throw error;
     }
@@ -316,16 +335,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           lastUidRef.current = null;
           if (isMounted) {
+            setAuditActorContext(null, null);
             setUser(null);
             setProfile(null);
             setToken(null);
             setIsNewUser(false);
           }
         }
-      } catch (error: any) {
+      } catch (error: unknown) {
         console.error("onAuthStateChanged error:", error);
         if (isMounted) {
-          setAuthError(error?.message || "Gagal memverifikasi status autentikasi.");
+          setAuthError(error instanceof Error ? error.message : "Gagal memverifikasi status autentikasi.");
         }
       } finally {
         if (isMounted) {
@@ -418,9 +438,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }).catch(() => {});
         }
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Login Google failed:", error);
-      const errorMsg = error?.message || "Gagal masuk menggunakan Akun Google.";
+      const errorMsg = error instanceof Error ? error.message : "Gagal masuk menggunakan Akun Google.";
       setAuthError(errorMsg);
       throw error;
     } finally {
@@ -447,8 +467,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           'Otorisasi Google Drive dibatalkan atau melebihi batas waktu.'
         )
       : await withTimeout(
-          linkWithPopup(currentUser, provider).catch((err: any) => {
-            if (err?.code === 'auth/provider-already-linked' || err?.code === 'auth/credential-already-in-use') {
+          linkWithPopup(currentUser, provider).catch((err: unknown) => {
+            const code = typeof err === 'object' && err !== null && 'code' in err ? String((err as { code?: unknown }).code) : '';
+            if (code === 'auth/provider-already-linked' || code === 'auth/credential-already-in-use') {
               return reauthenticateWithPopup(currentUser, provider);
             }
             throw err;
@@ -494,9 +515,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           details: `LOGIN: ${firebaseUser.email}`
         }).catch(() => {});
       }
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Login email failed:", error);
-      const errorMsg = error?.message || "Gagal masuk. Periksa email dan password.";
+      const errorMsg = error instanceof Error ? error.message : "Gagal masuk. Periksa email dan password.";
       setAuthError(errorMsg);
       throw error;
     } finally {
@@ -520,7 +541,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           displayName: data.fullName,
           photoURL: data.photoURL || undefined
         });
-      } catch (profileErr: any) {
+      } catch (profileErr: unknown) {
         console.warn("User profile update failed:", profileErr);
       }
 
@@ -559,16 +580,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
       await setDoc(doc(db, 'users', firebaseUser.uid), userDocData);
 
-      if (firebaseUser.emailVerified) {
-        await auditService.createLog({
-          collection: 'users',
-          module: 'auth',
-          recordId: firebaseUser.uid,
-          action: 'insert',
-          details: `REGISTER_USER: ${data.email} (${data.fullName} - ${data.department})`
-        }).catch(e => console.warn('Audit log creation failed:', e));
-      }
-
       const localProfileState: UserProfile = {
         ...userDocData,
         createdAt: new Date().toISOString(),
@@ -578,9 +589,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(firebaseUser);
       setProfile(localProfileState);
       setIsNewUser(false);
-    } catch (error: any) {
+    } catch (error: unknown) {
       console.error("Registration failed in registerUser:", error);
-      const errorMsg = error?.message || "Gagal melakukan pendaftaran akun.";
+      const errorMsg = error instanceof Error ? error.message : "Gagal melakukan pendaftaran akun.";
       setAuthError(errorMsg);
       throw error;
     } finally {
@@ -593,15 +604,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(true);
       setAuthError(null);
       await sendPasswordResetEmail(auth, email.trim());
-      await auditService.createLog({
-        collection: 'users',
-        recordId: email,
-        action: 'update',
-        details: `RESET_PASSWORD email sent to ${email}`
-      }).catch(() => {});
-    } catch (error: any) {
+      if (user && user.emailVerified && isActiveApproved(profile)) {
+        await auditService.createLog({
+          collection: 'users',
+          module: 'auth',
+          recordId: email,
+          action: 'update',
+          details: `RESET_PASSWORD email sent to ${email}`
+        }).catch(() => {});
+      }
+    } catch (error: unknown) {
       console.error("Reset password failed:", error);
-      const errorMsg = error?.message || "Gagal mengirimkan email reset password.";
+      const errorMsg = error instanceof Error ? error.message : "Gagal mengirimkan email reset password.";
       setAuthError(errorMsg);
       throw error;
     } finally {
@@ -609,7 +623,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const registerProfile = async (name: string, company: string, role: string) => {
+  const registerProfile = async (name: string, company: string, _role: string) => {
     if (!user) {
       throw new Error("No authenticated user found.");
     }
@@ -675,7 +689,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const logout = async () => {
     try {
       setLoading(true);
-      if (user && user.emailVerified) {
+      if (user && user.emailVerified && isActiveApproved(profile)) {
         await auditService.createLog({
           collection: 'users',
           module: 'auth',
@@ -688,6 +702,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       clearAllUserCaches();
 
       await firebaseSignOut(auth);
+      setAuditActorContext(null, null);
       setUser(null);
       setProfile(null);
       setToken(null);

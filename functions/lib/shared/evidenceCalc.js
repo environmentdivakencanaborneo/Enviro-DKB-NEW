@@ -119,7 +119,7 @@ function buildDailyEvidence(record, ctx) {
         note: p.note,
         basisRegulasi: p.standard?.basisRegulasi,
     }));
-    let conclusionText = '';
+    let conclusionText;
     if (evalRes.overall === 'MEMENUHI') {
         conclusionText = `Hasil pemantauan air limbah pada titik ${code} tanggal ${tanggalPanjang} MEMENUHI BAKU MUTU sesuai ${evalRes.standardsBasis}.`;
     }
@@ -344,7 +344,7 @@ function buildMonthlyRecap(records, locationCode, year, month, ctx) {
     const standardsBasis = basisUsed.size > 0
         ? Array.from(basisUsed).join(' | ')
         : 'Belum ada standar baku mutu terverifikasi yang berlaku';
-    let conclusionText = '';
+    let conclusionText;
     if (overall === 'BELUM ADA DATA') {
         conclusionText = `Belum terdapat data pemantauan air limbah pada titik ${locationCode} selama bulan ${periodLabel}.`;
     }

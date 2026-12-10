@@ -9,14 +9,10 @@ import { evidenceService } from '../../services/evidenceService';
 import DivaLogo from '../DivaLogo';
 import { formatDateLocalIndonesian } from '../../utils/dateUtils';
 import { 
-  CheckCircle2, 
   XCircle, 
   ShieldCheck, 
   ShieldAlert, 
-  FileText, 
   ArrowLeft,
-  Calendar,
-  MapPin,
   Lock
 } from 'lucide-react';
 

@@ -1520,7 +1520,7 @@ export default function DashboardView({
               >
                 <div className="flex items-start justify-between gap-3">
                   <h5 className="text-xs font-bold text-text-hi leading-tight">{reg.title}</h5>
-                  <span className="text-[9px] bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 px-2 py-0.5 rounded-full font-mono font-semibold whitespace-nowrap">
+                  <span className="text-[10.5px] bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 px-2 py-0.5 rounded-full font-mono font-semibold whitespace-nowrap">
                     {reg.category}
                   </span>
                 </div>
@@ -1532,7 +1532,7 @@ export default function DashboardView({
                     if (stdItems.length === 0) {
                       return (
                         <div className="mt-2.5 flex flex-wrap gap-1.5">
-                          <span className="text-[9.5px] bg-bg-0 text-text-mid font-mono font-semibold border border-border-subtle px-2 py-0.5 rounded-md">
+                          <span className="text-[10.5px] bg-bg-0 text-text-mid font-mono font-semibold border border-border-subtle px-2 py-0.5 rounded-md">
                             Belum ada standar aktif di Master Baku Mutu
                           </span>
                         </div>
@@ -1548,7 +1548,7 @@ export default function DashboardView({
                           return (
                             <span
                               key={std.id}
-                              className={`text-[9.5px] bg-bg-0 text-text-hi font-mono font-semibold border px-2 py-0.5 rounded-md tabular-nums inline-flex items-center gap-1.5 ${
+                              className={`text-[10.5px] bg-bg-0 text-text-hi font-mono font-semibold border px-2 py-0.5 rounded-md tabular-nums inline-flex items-center gap-1.5 ${
                                 isUnverified ? 'border-neon-amber/50' : 'border-border-neon'
                               }`}
                             >
@@ -1556,7 +1556,7 @@ export default function DashboardView({
                                 {std.parameterLabel}: {formatStandardLimitDisplay(std)}
                               </span>
                               <span
-                                className={`text-[8.5px] px-1 py-[1px] rounded ${
+                                className={`text-[10.5px] px-1 py-[1px] rounded ${
                                   isUnverified
                                     ? 'bg-neon-amber/15 text-neon-amber'
                                     : 'bg-neon-green/15 text-neon-green'
@@ -1577,7 +1577,7 @@ export default function DashboardView({
                       {reg.parameters.map((param, pi) => (
                         <span
                           key={pi}
-                          className="text-[9.5px] bg-bg-0 text-text-hi font-mono font-semibold border border-border-neon px-2 py-0.5 rounded-md tabular-nums"
+                          className="text-[10.5px] bg-bg-0 text-text-hi font-mono font-semibold border border-border-neon px-2 py-0.5 rounded-md tabular-nums"
                         >
                           {param.name}: {param.limit}
                         </span>

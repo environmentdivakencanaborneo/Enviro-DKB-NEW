@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useMemo, useEffect } from 'react';
-import ModalPortal from './ModalPortal';
+import Modal from './Modal';
 import { 
   ResponsiveContainer, 
   PieChart, 
@@ -12,42 +12,52 @@ import {
   Cell, 
   Tooltip as RechartsTooltip 
 } from 'recharts';
-import { WasteIn, WasteOut, WasteStock, WasteLedgerResult } from '../types';
-import { 
-  Plus, 
-  Search, 
-  Trash2, 
-  ShieldAlert, 
-  Calendar, 
-  ClipboardList, 
-  Truck, 
-  Gauge, 
-  Clock, 
+import {
+  WasteIn,
+  WasteOut,
+  WasteStock,
+  WasteLedgerResult,
+  WasteStorageRule,
+  TpsLocation,
+  WasteUnit,
+} from '../types';
+import {
+  Plus,
+  Search,
+  Trash2,
+  ShieldAlert,
+  Calendar,
+  ClipboardList,
+  Truck,
+  Gauge,
+  Clock,
   AlertCircle,
   Pencil,
   ArrowUpDown,
-  Filter,
-  CheckCircle2,
-  XCircle,
-  AlertTriangle,
-  Layers
+  Settings2,
+  Warehouse,
 } from 'lucide-react';
-import { 
-  wasteB3Catalog, 
-  findCatalogCode, 
-  WARNING_STORAGE_LEAD_DAYS, 
-  TPS_CAPACITY_KG 
+import {
+  wasteB3Catalog,
+  findCatalogCode,
+  WARNING_STORAGE_LEAD_DAYS,
 } from '../constants/wasteCatalog';
-import { 
-  buildWasteLedger, 
-  getAvailableStockAtDate, 
-  simulateOutflowValidation, 
-  round3 
+import {
+  buildWasteLedger,
+  compute30DayAvgDailyByWasteCode,
+  computeTpsUtilizationByUnit,
+  getAvailableStockAtDate,
+  simulateOutflowValidation,
+  round3,
 } from '../utils/wasteLedger';
-import { 
-  todayLocalISO, 
-  compareLatestFirst, 
-  compareCreatedAtFirst 
+import {
+  wasteStorageRuleService,
+  tpsLocationService,
+} from '../services/dbService';
+import {
+  todayLocalISO,
+  compareLatestFirst,
+  compareCreatedAtFirst,
 } from '../utils/dateUtils';
 import { triggerToast } from '../utils/errorHandler';
 import StatusBadge from './StatusBadge';
@@ -64,6 +74,12 @@ interface WasteB3ViewProps {
   wasteOut: WasteOut[];
   wasteStocks: WasteStock[];
   ledger?: WasteLedgerResult;
+  wasteStorageRules?: WasteStorageRule[];
+  tpsLocations?: TpsLocation[];
+  canManageMaster?: boolean;
+  hasMoreOlder?: boolean;
+  isLoadingOlder?: boolean;
+  onLoadAllHistory?: () => void;
   onAddIn: (item: any) => Promise<any> | void;
   onUpdateIn?: (id: string, item: any, reason?: string) => Promise<any> | void;
   onDeleteIn: (id: string, reason?: string) => Promise<any> | void;
@@ -86,8 +102,14 @@ interface WasteB3ViewProps {
 export default function WasteB3View({
   wasteIn,
   wasteOut,
-  wasteStocks,
+  wasteStocks: _wasteStocks,
   ledger,
+  wasteStorageRules = [],
+  tpsLocations = [],
+  canManageMaster,
+  hasMoreOlder = true,
+  isLoadingOlder = false,
+  onLoadAllHistory,
   onAddIn,
   onUpdateIn,
   onDeleteIn,
@@ -100,7 +122,8 @@ export default function WasteB3View({
   onUnauthorizedAction
 }: WasteB3ViewProps) {
   const allowCorrectionOverride = canOverrideShortfall ?? canDelete;
-  const [activeTab, setActiveTab] = useState<'status' | 'intake' | 'outflow'>('status');
+  const allowManageMaster = canManageMaster ?? canDelete;
+  const [activeTab, setActiveTab] = useState<'status' | 'intake' | 'outflow' | 'master'>('status');
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; type: 'in' | 'out'; message: string } | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
 
@@ -121,9 +144,12 @@ export default function WasteB3View({
   // FORM INTAKE STATE
   const [showInForm, setShowInForm] = useState(false);
   const [inDate, setInDate] = useState(todayLocalISO());
+  const [inGeneratedDate, setInGeneratedDate] = useState(todayLocalISO());
+  const [inGeneratedEdited, setInGeneratedEdited] = useState(false);
   const [inType, setInType] = useState('Aki / Baterai Bekas');
   const [inSource, setInSource] = useState('');
   const [inWeight, setInWeight] = useState<number | ''>('');
+  const [inUnit, setInUnit] = useState<WasteUnit>('kg');
   const [inChar, setInChar] = useState<'Flammable' | 'Toxic' | 'Corrosive' | 'Reactive' | 'Infectious'>('Toxic');
   const [inCode, setInCode] = useState('A102d');
   const [inLoc, setInLoc] = useState('TPS B3 Utama');
@@ -134,6 +160,7 @@ export default function WasteB3View({
   const [outDate, setOutDate] = useState(todayLocalISO());
   const [outType, setOutType] = useState('Aki / Baterai Bekas');
   const [outWeight, setOutWeight] = useState<number | ''>('');
+  const [outUnit, setOutUnit] = useState<WasteUnit>('kg');
   const [outDest, setOutDest] = useState('');
   const [outTrans, setOutTrans] = useState('');
   const [outManifest, setOutManifest] = useState('');
@@ -143,16 +170,53 @@ export default function WasteB3View({
   const [outOverrideAuthorized, setOutOverrideAuthorized] = useState(false);
   const [outCorrectionReason, setOutCorrectionReason] = useState('');
 
-  // Hitung ledger aktual (FIFO per batch), menghormati tanggal potong historis asOfDate bila diisi
+  // MASTER STORAGE RULES & TPS LOCATIONS STATE (D-03)
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [ruleCode, setRuleCode] = useState('A102d');
+  const [ruleName, setRuleName] = useState('');
+  const [ruleCategory, setRuleCategory] = useState<'Kategori 1' | 'Kategori 2'>('Kategori 1');
+  const [ruleSourceType, setRuleSourceType] = useState<WasteStorageRule['sourceType']>('Sumber spesifik umum');
+  const [ruleGenBand, setRuleGenBand] = useState<WasteStorageRule['generationBand']>('< 50 kg/hari');
+  const [ruleMaxDays, setRuleMaxDays] = useState<string>('');
+  const [ruleLegalBasis, setRuleLegalBasis] = useState('PP No. 22 Tahun 2021 Lampiran IX');
+  const [ruleRintekNo, setRuleRintekNo] = useState('');
+  const [ruleEffectiveFrom, setRuleEffectiveFrom] = useState('');
+  const [ruleVerification, setRuleVerification] = useState<'Terverifikasi' | 'Perlu verifikasi'>('Perlu verifikasi');
+  const [ruleNotes, setRuleNotes] = useState('');
+  const [savingRule, setSavingRule] = useState(false);
+
+  const [editingTpsId, setEditingTpsId] = useState<string | null>(null);
+  const [tpsName, setTpsName] = useState('');
+  const [tpsRintekNo, setTpsRintekNo] = useState('');
+  const [tpsCapacityStr, setTpsCapacityStr] = useState('');
+  const [tpsUnit, setTpsUnit] = useState<WasteUnit>('kg');
+  const [tpsVerification, setTpsVerification] = useState<'Terverifikasi' | 'Perlu verifikasi'>('Perlu verifikasi');
+  const [tpsNotes, setTpsNotes] = useState('');
+  const [savingTps, setSavingTps] = useState(false);
+
+  // Hitung ledger aktual (FIFO per batch), menghormati tanggal potong historis asOfDate & wasteStorageRules
   const currentLedger = useMemo(() => {
-    if (asOfDate.trim()) {
-      return buildWasteLedger(wasteIn, wasteOut, { asOfDate: asOfDate.trim() });
+    if (asOfDate.trim() || wasteStorageRules.length > 0) {
+      return buildWasteLedger(wasteIn, wasteOut, {
+        asOfDate: asOfDate.trim() || undefined,
+        wasteStorageRules,
+      });
     }
-    return ledger || buildWasteLedger(wasteIn, wasteOut);
-  }, [ledger, wasteIn, wasteOut, asOfDate]);
+    return ledger || buildWasteLedger(wasteIn, wasteOut, { wasteStorageRules });
+  }, [ledger, wasteIn, wasteOut, asOfDate, wasteStorageRules]);
 
   const inById = currentLedger.inById;
   const outById = currentLedger.outById;
+
+  const avgDaily30dByCode = useMemo(
+    () => compute30DayAvgDailyByWasteCode(wasteIn, asOfDate.trim() || undefined),
+    [wasteIn, asOfDate]
+  );
+
+  const tpsUtilizations = useMemo(
+    () => computeTpsUtilizationByUnit(wasteIn, currentLedger, tpsLocations, asOfDate.trim() || undefined),
+    [wasteIn, currentLedger, tpsLocations, asOfDate]
+  );
 
   // Saran autocomplete dari riwayat data transaksi pengeluaran sebelumnya
   const destinationSuggestions = useMemo(() => {
@@ -192,14 +256,18 @@ export default function WasteB3View({
 
   // Reset form Masuk
   const resetInForm = () => {
+    const today = todayLocalISO();
     setEditingInId(null);
-    setInDate(todayLocalISO());
+    setInDate(today);
+    setInGeneratedDate(today);
+    setInGeneratedEdited(false);
     setInType('Aki / Baterai Bekas');
     setInSource('');
     setInWeight('');
+    setInUnit('kg');
     setInChar('Toxic');
     setInCode('A102d');
-    setInLoc('TPS B3 Utama');
+    setInLoc(tpsLocations[0]?.name || 'TPS B3 Utama');
     setInOfficer('');
     setInCorrectionReason('');
     setShowInForm(false);
@@ -211,6 +279,7 @@ export default function WasteB3View({
     setOutDate(todayLocalISO());
     setOutType('Aki / Baterai Bekas');
     setOutWeight('');
+    setOutUnit('kg');
     setOutDest('');
     setOutTrans('');
     setOutManifest('');
@@ -229,9 +298,12 @@ export default function WasteB3View({
     }
     setEditingInId(item.id);
     setInDate(item.dateIn);
+    setInGeneratedDate(item.generatedDate || item.dateIn);
+    setInGeneratedEdited(Boolean(item.generatedDate));
     setInType(item.wasteType);
     setInSource(item.source);
     setInWeight(item.weightKg);
+    setInUnit(item.unit || 'kg');
     setInChar(item.characteristic);
     setInCode(item.code);
     setInLoc(item.tpsLocation);
@@ -249,6 +321,7 @@ export default function WasteB3View({
     setOutDate(item.dateOut);
     setOutType(item.wasteType);
     setOutWeight(item.weightKg);
+    setOutUnit(item.unit || 'kg');
     setOutDest(item.destination);
     setOutTrans(item.transporter);
     setOutManifest(item.manifestNo);
@@ -283,9 +356,11 @@ export default function WasteB3View({
 
     const payload = {
       dateIn: inDate,
+      generatedDate: inGeneratedDate || inDate,
       wasteType: inType,
       source: inSource.trim(),
       weightKg: round3(weightNum),
+      unit: inUnit,
       characteristic: inChar,
       code: inCode.trim(),
       tpsLocation: inLoc.trim(),
@@ -301,7 +376,7 @@ export default function WasteB3View({
         await onAddIn(payload);
       }
       resetInForm();
-    } catch (err: any) {
+    } catch {
       // Error sudah ditangani dan dimunculkan oleh errorHandler/toast
     }
   };
@@ -321,7 +396,7 @@ export default function WasteB3View({
 
     const weightNum = Number(outWeight);
     if (!Number.isFinite(weightNum) || weightNum <= 0) {
-      triggerToast("Berat volume pengeluaran harus lebih dari 0 Kg.", "warning");
+      triggerToast("Berat volume pengeluaran harus lebih dari 0.", "warning");
       return;
     }
 
@@ -330,6 +405,7 @@ export default function WasteB3View({
       dateOut: outDate,
       wasteType: outType,
       weightKg: round3(weightNum),
+      unit: outUnit,
       destination: outDest.trim(),
       transporter: outTrans.trim(),
       manifestNo: outManifest.trim(),
@@ -372,7 +448,7 @@ export default function WasteB3View({
         await onAddOut(candidatePayload, serviceOptions);
       }
       resetOutForm();
-    } catch (err: any) {
+    } catch {
       // Error sudah ditangani dan dimunculkan oleh errorHandler/toast
     }
   };
@@ -451,15 +527,122 @@ export default function WasteB3View({
     return round3(currentLedger.stocks.reduce((sum, s) => sum + Math.max(0, s.currentStock), 0));
   }, [currentLedger]);
 
-  const remainingCapacityKg = useMemo(() => {
-    return round3(Math.max(0, TPS_CAPACITY_KG - totalRemainingStockKg));
-  }, [totalRemainingStockKg]);
-
   const totalStockAllTps = totalRemainingStockKg;
 
-  const tpsCapacityPercentage = useMemo(() => {
-    return Math.min(100, round3((totalRemainingStockKg / TPS_CAPACITY_KG) * 100));
-  }, [totalRemainingStockKg]);
+  const verifiedTpsCount = useMemo(
+    () => tpsUtilizations.filter((t) => t.verificationStatus === 'Terverifikasi' && t.capacity !== null).length,
+    [tpsUtilizations]
+  );
+
+  const resetRuleForm = () => {
+    setEditingRuleId(null);
+    setRuleCode('A102d');
+    setRuleName('');
+    setRuleCategory('Kategori 1');
+    setRuleSourceType('Sumber spesifik umum');
+    setRuleGenBand('< 50 kg/hari');
+    setRuleMaxDays('');
+    setRuleLegalBasis('PP No. 22 Tahun 2021 Lampiran IX');
+    setRuleRintekNo('');
+    setRuleEffectiveFrom('');
+    setRuleVerification('Perlu verifikasi');
+    setRuleNotes('');
+  };
+
+  const resetTpsForm = () => {
+    setEditingTpsId(null);
+    setTpsName('');
+    setTpsRintekNo('');
+    setTpsCapacityStr('');
+    setTpsUnit('kg');
+    setTpsVerification('Perlu verifikasi');
+    setTpsNotes('');
+  };
+
+  const handleSaveRule = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!allowManageMaster) {
+      onUnauthorizedAction?.('Kelola Master Masa Simpan LB3');
+      return;
+    }
+    const maxDaysParsed = ruleMaxDays.trim() === '' ? null : Number(ruleMaxDays);
+    if (maxDaysParsed !== null && (!Number.isInteger(maxDaysParsed) || maxDaysParsed <= 0)) {
+      triggerToast('Maksimal masa simpan harus berupa bilangan bulat > 0 atau kosong.', 'warning');
+      return;
+    }
+    if (ruleVerification === 'Terverifikasi' && maxDaysParsed === null) {
+      triggerToast('Isi angka masa simpan (hari) sebelum menandai Terverifikasi.', 'warning');
+      return;
+    }
+    setSavingRule(true);
+    try {
+      const payload: Omit<WasteStorageRule, 'id'> = {
+        wasteCode: ruleCode.trim(),
+        wasteName: ruleName.trim(),
+        category: ruleCategory,
+        sourceType: ruleSourceType,
+        generationBand: ruleGenBand,
+        maxStorageDays: maxDaysParsed,
+        legalBasis: ruleLegalBasis.trim(),
+        rintekNo: ruleRintekNo.trim() || null,
+        effectiveFrom: ruleEffectiveFrom.trim() || null,
+        verificationStatus: ruleVerification,
+        notes: ruleNotes.trim() || null,
+      };
+      if (editingRuleId) {
+        await wasteStorageRuleService.update(editingRuleId, payload);
+        triggerToast('Aturan masa simpan LB3 berhasil diperbarui.', 'success');
+      } else {
+        await wasteStorageRuleService.add(payload);
+        triggerToast('Aturan masa simpan LB3 berhasil ditambahkan.', 'success');
+      }
+      resetRuleForm();
+    } catch (err: any) {
+      triggerToast('Gagal menyimpan aturan masa simpan: ' + (err?.message || 'Unknown error'), 'error');
+    } finally {
+      setSavingRule(false);
+    }
+  };
+
+  const handleSaveTps = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!allowManageMaster) {
+      onUnauthorizedAction?.('Kelola Master TPS LB3');
+      return;
+    }
+    const capParsed = tpsCapacityStr.trim() === '' ? null : Number(tpsCapacityStr);
+    if (capParsed !== null && (!Number.isFinite(capParsed) || capParsed <= 0)) {
+      triggerToast('Kapasitas TPS harus berupa angka > 0 atau kosong.', 'warning');
+      return;
+    }
+    if (tpsVerification === 'Terverifikasi' && capParsed === null) {
+      triggerToast('Isi kapasitas TPS sebelum menandai Terverifikasi.', 'warning');
+      return;
+    }
+    setSavingTps(true);
+    try {
+      const payload: Omit<TpsLocation, 'id'> = {
+        name: tpsName.trim(),
+        rintekNo: tpsRintekNo.trim() || null,
+        capacity: capParsed,
+        unit: tpsUnit,
+        verificationStatus: tpsVerification,
+        notes: tpsNotes.trim() || null,
+      };
+      if (editingTpsId) {
+        await tpsLocationService.update(editingTpsId, payload);
+        triggerToast('Master TPS LB3 berhasil diperbarui.', 'success');
+      } else {
+        await tpsLocationService.add(payload);
+        triggerToast('Master TPS LB3 berhasil ditambahkan.', 'success');
+      }
+      resetTpsForm();
+    } catch (err: any) {
+      triggerToast('Gagal menyimpan master TPS: ' + (err?.message || 'Unknown error'), 'error');
+    } finally {
+      setSavingTps(false);
+    }
+  };
 
   return (
     <div id="waste-b3-view-wrapper" className="space-y-6 text-text-hi">
@@ -473,7 +656,7 @@ export default function WasteB3View({
               <p>
                 Data tidak konsisten: stok negatif pada{' '}
                 <span className="font-bold font-mono tabular-nums text-neon-red">
-                  {negativeStockTypes.map(s => `${s.wasteType} (${s.currentStock.toLocaleString('id-ID')} Kg)`).join(', ')}
+                  {negativeStockTypes.map(s => `${s.wasteType} (${s.currentStock.toLocaleString('id-ID')} ${s.unit || 'kg'})`).join(', ')}
                 </span>.
               </p>
             ) : (
@@ -499,7 +682,7 @@ export default function WasteB3View({
             }`}
           >
             <Gauge className="h-4 w-4" />
-            Status Stok & Kapasitas TPS
+            Status Stok &amp; Kapasitas TPS
           </button>
           <button
             id="waste-tab-intake"
@@ -520,6 +703,16 @@ export default function WasteB3View({
           >
             <Truck className="h-4 w-4" />
             Log Manifest Pengeluaran (Outflow Log)
+          </button>
+          <button
+            id="waste-tab-master"
+            onClick={() => setActiveTab('master')}
+            className={`px-5 py-3 text-sm font-semibold border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
+              activeTab === 'master' ? 'border-neon-cyan text-neon-cyan font-bold' : 'border-transparent text-text-mid hover:text-text-hi'
+            }`}
+          >
+            <Settings2 className="h-4 w-4" />
+            Master Aturan &amp; TPS
           </button>
         </div>
 
@@ -557,84 +750,128 @@ export default function WasteB3View({
       {/* TAB 1: STATUS NERACA & KAPASITAS */}
       {activeTab === 'status' && (
         <div className="space-y-6">
-          {/* Bento Header: Kapasitas Total TPS & Kepatuhan Penyimpanan */}
-          <div className="glass-panel rounded-2xl p-5 text-left">
+          {/* Bento Header: Kapasitas per TPS (dari Master tps_locations) */}
+          <div className="glass-panel rounded-2xl p-5 text-left space-y-4">
             <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 pb-4 border-b border-border-subtle">
               <div>
                 <span className="text-[10px] font-bold text-neon-cyan uppercase tracking-wider font-mono">
-                  Kapasitas TPS (konfigurasi)
+                  Master Kapasitas &amp; Rintek TPS LB3
                 </span>
                 <h3 className="text-base font-bold text-text-hi mt-0.5 font-heading">
-                  Neraca Akumulasi Persediaan TPS B3 PT Diva Kencana Borneo
+                  Neraca Akumulasi Persediaan &amp; Utilisasi TPS PT Diva Kencana Borneo
                 </h3>
               </div>
-              <div className="flex items-center gap-4 text-xs font-mono tabular-nums">
-                <div className="text-right">
-                  <span className="text-text-mid block text-[10px] uppercase font-sans">Sisa Stok TPS</span>
-                  <span className="text-base font-black text-neon-cyan">
-                    {totalRemainingStockKg.toLocaleString('id-ID')}
-                  </span>
-                  <span className="text-text-low font-sans ml-1 text-xs">/ {TPS_CAPACITY_KG.toLocaleString('id-ID')} Kg</span>
-                </div>
-                <div className="text-right border-l border-border-subtle pl-4">
-                  <span className="text-text-mid block text-[10px] uppercase font-sans">Okupansi Gudang</span>
-                  <span className={`text-base font-black ${tpsCapacityPercentage > 85 ? 'text-neon-red' : 'text-text-hi'}`}>
-                    {tpsCapacityPercentage.toFixed(1)}%
-                  </span>
-                </div>
+              <div className="flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('master')}
+                  className="px-3 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer flex items-center gap-1.5"
+                >
+                  <Warehouse className="h-3.5 w-3.5" />
+                  {allowManageMaster ? 'Kelola Master TPS & Masa Simpan' : 'Lihat Master TPS & Masa Simpan'}
+                </button>
               </div>
             </div>
 
-            {/* 4 Distinct Metric Cards: Total In, Total Out, Sisa Stok, Sisa Kapasitas (Kg) */}
-            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 my-4">
+            {/* 4 Metric Cards (tanpa asumsi TPS_CAPACITY_KG statis) */}
+            <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
               <div className="bg-bg-2/70 border border-border-subtle rounded-xl p-3 text-left">
                 <span className="text-[10px] font-mono uppercase text-text-mid block font-semibold">Total Limbah Masuk</span>
                 <span className="text-lg font-bold font-mono tabular-nums text-text-hi mt-0.5 block">
-                  {totalInAllTps.toLocaleString('id-ID')} Kg
+                  {totalInAllTps.toLocaleString('id-ID')}
                 </span>
                 <span className="text-[10px] text-text-low">Kumulatif log masuk</span>
               </div>
               <div className="bg-bg-2/70 border border-border-subtle rounded-xl p-3 text-left">
-                <span className="text-[10px] font-mono uppercase text-text-mid block font-semibold">Total Limbah Keluar (Diangkut)</span>
+                <span className="text-[10px] font-mono uppercase text-text-mid block font-semibold">Total Limbah Keluar</span>
                 <span className="text-lg font-bold font-mono tabular-nums text-text-hi mt-0.5 block">
-                  {totalOutAllTps.toLocaleString('id-ID')} Kg
+                  {totalOutAllTps.toLocaleString('id-ID')}
                 </span>
                 <span className="text-[10px] text-text-low">Transporter berizin KLH/BPLH</span>
               </div>
               <div className="bg-neon-cyan/10 border border-neon-cyan/35 rounded-xl p-3 text-left shadow-glow-cyan">
-                <span className="text-[10px] font-mono uppercase text-neon-cyan block font-bold">Sisa Stok di TPS Saat Ini</span>
+                <span className="text-[10px] font-mono uppercase text-neon-cyan block font-bold">Total Stok Aktif</span>
                 <span className="text-2xl font-black font-mono tabular-nums text-neon-cyan mt-0.5 block">
-                  {totalRemainingStockKg.toLocaleString('id-ID')} Kg
+                  {totalRemainingStockKg.toLocaleString('id-ID')}
                 </span>
-                <span className="text-[10px] text-neon-green font-medium">Aktif tersimpan di gudang</span>
+                <span className="text-[10px] text-neon-green font-medium">Terdistribusi ke {tpsUtilizations.length} TPS master</span>
               </div>
               <div className="bg-bg-2/70 border border-border-subtle rounded-xl p-3 text-left">
-                <span className="text-[10px] font-mono uppercase text-text-mid block font-semibold">Sisa Kapasitas Ruang TPS</span>
+                <span className="text-[10px] font-mono uppercase text-text-mid block font-semibold">TPS Terverifikasi</span>
                 <span className="text-lg font-bold font-mono tabular-nums text-text-hi mt-0.5 block">
-                  {remainingCapacityKg.toLocaleString('id-ID')} Kg
+                  {verifiedTpsCount} / {tpsUtilizations.length} Lokasi
                 </span>
-                <span className="text-[10px] text-text-low">Dari batas {TPS_CAPACITY_KG.toLocaleString('id-ID')} Kg</span>
+                <span className="text-[10px] text-text-low">Kapasitas sesuai Rintek per satuan</span>
               </div>
             </div>
 
-            {/* Total TPS Capacity Progress Bar */}
-            <div className="mt-4 space-y-1.5">
-              <div className="h-2.5 w-full bg-bg-0 rounded-full overflow-hidden border border-border-subtle p-[1px]">
-                <div 
-                  className={`h-full rounded-full transition-all duration-500 ${
-                    tpsCapacityPercentage > 85 
-                      ? 'bg-gradient-to-r from-neon-red to-neon-amber' 
-                      : tpsCapacityPercentage > 65
-                      ? 'bg-gradient-to-r from-neon-amber to-neon-cyan'
-                      : 'bg-gradient-to-r from-neon-cyan to-neon-green'
-                  }`}
-                  style={{ width: `${tpsCapacityPercentage}%` }}
-                />
+            {/* Per-TPS Capacity Breakdown (hanya satuan sama, tanpa konversi paksa) */}
+            {tpsUtilizations.length === 0 ? (
+              <div className="p-3.5 rounded-xl bg-neon-amber/10 border border-neon-amber/35 text-xs text-text-hi flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong className="text-neon-amber">Master Lokasi TPS belum diisi:</strong> Kapasitas &amp; persentase okupansi tidak ditampilkan dari asumsi statis. Silakan lengkapi kapasitas resmi per TPS pada tab <strong>Master Aturan &amp; TPS</strong>.
+                </span>
               </div>
-              <p className="text-[11px] text-text-mid leading-relaxed pt-1">
-                Batas waktu penyimpanan limbah B3 di TPS bervariasi per kategori/kode limbah (<strong className="text-text-hi">90, 180, atau 365 hari</strong>) sesuai PP No. 22/2021 jo. Permen LHK No. 6/2021 serta Rincian Teknis TPS LB3 PT DKB. Peringatan dini aktif otomatis pada <strong className="text-neon-amber">H-{WARNING_STORAGE_LEAD_DAYS} sebelum batas masing-masing spesi</strong>.
-              </p>
-            </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3 pt-1">
+                {tpsUtilizations.map((u) => {
+                  const pct = u.utilizationPct ?? 0;
+                  return (
+                    <div key={u.tpsId} className="p-3.5 rounded-xl bg-bg-2/60 border border-border-subtle space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-text-hi">{u.tpsName}</p>
+                          <p className="text-[10px] font-mono text-text-low">
+                            Rintek: {u.rintekNo} · Satuan TPS: <strong className="text-neon-cyan">{u.unit}</strong>
+                          </p>
+                        </div>
+                        <StatusBadge
+                          size="sm"
+                          status={u.verificationStatus}
+                          label={u.verificationStatus}
+                        />
+                      </div>
+
+                      {u.capacity !== null ? (
+                        <>
+                          <div className="flex items-center justify-between text-xs font-mono tabular-nums">
+                            <span className="text-text-mid">
+                              Terpakai: <strong className="text-text-hi">{u.usedAmount.toLocaleString('id-ID')} {u.unit}</strong> / {u.capacity.toLocaleString('id-ID')} {u.unit}
+                            </span>
+                            <span className={`font-bold ${pct > 85 ? 'text-neon-red' : pct > 65 ? 'text-neon-amber' : 'text-neon-green'}`}>
+                              {pct.toFixed(1)}%
+                            </span>
+                          </div>
+                          <div className="h-2 w-full bg-bg-0 rounded-full overflow-hidden border border-border-subtle">
+                            <div
+                              className={`h-full rounded-full transition-all duration-500 ${
+                                pct > 85 ? 'bg-neon-red' : pct > 65 ? 'bg-neon-amber' : 'bg-neon-cyan'
+                              }`}
+                              style={{ width: `${Math.min(100, pct)}%` }}
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-[11px] text-neon-amber font-semibold">
+                          Terpakai ({u.unit}): {u.usedAmount.toLocaleString('id-ID')} {u.unit} — Kapasitas Rintek belum diisi (null).
+                        </p>
+                      )}
+
+                      {u.mismatchedUnits.length > 0 && (
+                        <p className="text-[10px] text-text-low">
+                          Catatan: Terdapat stok satuan lain tidak dikonversi:{' '}
+                          {u.mismatchedUnits.map((m) => `${m.amount.toLocaleString('id-ID')} ${m.unit}`).join(', ')}.
+                        </p>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            <p className="text-[11px] text-text-mid leading-relaxed pt-1">
+              Batas waktu penyimpanan limbah B3 di TPS mengikuti Master Masa Simpan terverifikasi atau fallback katalog (<strong className="text-text-hi">90 / 180 / 365 hari</strong>) sesuai PP No. 22/2021 jo. Permen LHK No. 6/2021. Peringatan dini aktif pada <strong className="text-neon-amber">H-{WARNING_STORAGE_LEAD_DAYS} sebelum batas masing-masing spesi</strong>.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -708,7 +945,7 @@ export default function WasteB3View({
                       
                       {/* Center Overlay Text */}
                       <div className="absolute flex flex-col items-center justify-center pointer-events-none mt-1">
-                        <span className="text-[9px] text-text-mid uppercase tracking-widest font-mono font-bold">Total TPS</span>
+                        <span className="text-[10.5px] text-text-mid uppercase tracking-widest font-mono font-bold">Total TPS</span>
                         <span className="text-base font-black text-text-hi font-mono tabular-nums mt-0.5">{totalStockAllTps.toLocaleString('id-ID')}</span>
                         <span className="text-[10px] text-neon-cyan font-bold block">Kg</span>
                       </div>
@@ -807,7 +1044,7 @@ export default function WasteB3View({
                                 KODE: {stock.code}
                               </span>
                               {stock.verificationStatus === 'PERLU VERIFIKASI' && (
-                                <span className="text-[9px] bg-neon-amber/15 border border-neon-amber/40 text-neon-amber px-1.5 py-0.5 rounded font-bold font-mono uppercase">
+                                <span className="text-[10.5px] bg-neon-amber/15 border border-neon-amber/40 text-neon-amber px-1.5 py-0.5 rounded font-bold font-mono uppercase">
                                   PERLU VERIFIKASI RINTEK
                                 </span>
                               )}
@@ -829,7 +1066,10 @@ export default function WasteB3View({
                             {stock.wasteType}
                           </h4>
                           <p className="text-[11px] text-text-mid mt-0.5 font-mono">
-                            Batch Tertua Aktif: {stock.earliestDateIn || '-'} {stock.currentStock > 0 ? `(Sisa ${daysRemaining} hr)` : ''}
+                            Batch Tertua Masuk: {stock.earliestDateIn || '-'} {stock.currentStock > 0 ? `(Sisa ${daysRemaining} hr)` : ''}
+                          </p>
+                          <p className="text-[10px] text-neon-cyan/90 font-mono mt-0.5">
+                            Rata-rata Timbulan 30 Hari: {(stock.avgDaily30d ?? 0).toLocaleString('id-ID')} kg/hari
                           </p>
                           {stock.storageBasis && (
                             <p className="text-[10px] text-text-low mt-1 leading-snug">
@@ -845,13 +1085,13 @@ export default function WasteB3View({
                             <span className={`text-xl font-black font-mono tabular-nums ${
                               isNegative ? 'text-neon-red' : 'text-neon-cyan'
                             }`}>
-                              {stock.currentStock.toLocaleString('id-ID')} Kg
+                              {stock.currentStock.toLocaleString('id-ID')} {stock.unit || 'kg'}
                             </span>
                           </div>
 
                           <div className="flex items-center justify-between text-[11px] text-text-mid font-mono tabular-nums pt-1.5 border-t border-border-subtle uppercase">
-                            <span>Masuk: <strong className="text-text-hi">{stock.totalIn.toLocaleString('id-ID')} Kg</strong></span>
-                            <span>Keluar: <strong className="text-text-hi">{stock.totalOut.toLocaleString('id-ID')} Kg</strong></span>
+                            <span>Masuk: <strong className="text-text-hi">{stock.totalIn.toLocaleString('id-ID')} {stock.unit || 'kg'}</strong></span>
+                            <span>Keluar: <strong className="text-text-hi">{stock.totalOut.toLocaleString('id-ID')} {stock.unit || 'kg'}</strong></span>
                           </div>
                         </div>
                       </div>
@@ -954,7 +1194,26 @@ export default function WasteB3View({
                 <span className="text-[11px] text-text-low font-mono">Permen LHK No. 6/2021</span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
+              <datalist id="tps-location-suggestions">
+                {tpsLocations.map((t) => (
+                  <option key={t.id} value={t.name} />
+                ))}
+              </datalist>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-4">
+                <div>
+                  <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">Tanggal Limbah Dihasilkan</label>
+                  <input
+                    id="waste-in-generated-date"
+                    type="date"
+                    value={inGeneratedDate}
+                    onChange={(e) => {
+                      setInGeneratedDate(e.target.value);
+                      setInGeneratedEdited(true);
+                    }}
+                    className="w-full px-3 py-2 text-xs font-mono"
+                  />
+                </div>
                 <div>
                   <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">Tanggal Masuk TPS</label>
                   <input
@@ -962,7 +1221,11 @@ export default function WasteB3View({
                     type="date"
                     required
                     value={inDate}
-                    onChange={(e) => setInDate(e.target.value)}
+                    onChange={(e) => {
+                      const nextDate = e.target.value;
+                      setInDate(nextDate);
+                      if (!inGeneratedEdited) setInGeneratedDate(nextDate);
+                    }}
                     className="w-full px-3 py-2 text-xs font-mono"
                   />
                 </div>
@@ -974,8 +1237,8 @@ export default function WasteB3View({
                     onChange={(e) => setInType(e.target.value)}
                     className="w-full px-3 py-2 text-xs"
                   >
-                    {wasteB3Catalog.map((x, ci) => (
-                      <option key={ci} value={x.name}>{x.name}</option>
+                    {wasteB3Catalog.map((x) => (
+                      <option key={x.catalogKey || `${x.code}-${x.name}`} value={x.name}>{x.name}</option>
                     ))}
                   </select>
                 </div>
@@ -993,9 +1256,9 @@ export default function WasteB3View({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-5">
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-4 mb-5">
                 <div>
-                  <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">Berat Volume Masuk (Kg)</label>
+                  <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">Jumlah / Volume Masuk</label>
                   <input
                     id="waste-in-weight"
                     type="number"
@@ -1007,6 +1270,20 @@ export default function WasteB3View({
                     onChange={(e) => setInWeight(e.target.value === '' ? '' : Number(e.target.value))}
                     className="w-full px-3 py-2 text-xs font-mono tabular-nums"
                   />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">Satuan</label>
+                  <select
+                    id="waste-in-unit"
+                    value={inUnit}
+                    onChange={(e) => setInUnit(e.target.value as WasteUnit)}
+                    className="w-full px-3 py-2 text-xs font-mono"
+                  >
+                    <option value="kg">kg</option>
+                    <option value="m3">m3</option>
+                    <option value="drum">drum</option>
+                    <option value="liter">liter</option>
+                  </select>
                 </div>
                 <div>
                   <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">Karakteristik Bahaya</label>
@@ -1034,12 +1311,13 @@ export default function WasteB3View({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">Lokasi Gudang / Rak TPS</label>
+                  <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">Lokasi TPS LB3</label>
                   <input
                     id="waste-in-loc"
                     type="text"
                     required
-                    placeholder="Contoh: TPS B3 Utama Blok A"
+                    list="tps-location-suggestions"
+                    placeholder="Contoh: TPS B3 Utama"
                     value={inLoc}
                     onChange={(e) => setInLoc(e.target.value)}
                     className="w-full px-3 py-2 text-xs"
@@ -1172,7 +1450,10 @@ export default function WasteB3View({
                             {item.id}
                           </td>
                           <td className="p-3.5 font-mono font-semibold text-text-hi whitespace-nowrap">
-                            {item.dateIn}
+                            <span>{item.dateIn}</span>
+                            {item.generatedDate && item.generatedDate !== item.dateIn && (
+                              <span className="block text-[10px] text-text-low">Dihasilkan: {item.generatedDate}</span>
+                            )}
                           </td>
                           <td className="p-3.5">
                             <span className="font-bold text-text-hi block">{item.wasteType}</span>
@@ -1187,17 +1468,17 @@ export default function WasteB3View({
                             </span>
                           </td>
                           <td className="p-3.5 text-right font-mono tabular-nums font-bold text-text-hi whitespace-nowrap">
-                            {item.weightKg.toLocaleString('id-ID')} Kg
+                            {item.weightKg.toLocaleString('id-ID')} {item.unit || 'kg'}
                           </td>
                           <td className="p-3.5 text-right font-mono tabular-nums font-bold text-text-mid whitespace-nowrap">
-                            {info.weightUsed.toLocaleString('id-ID')} Kg
+                            {info.weightUsed.toLocaleString('id-ID')} {item.unit || 'kg'}
                           </td>
                           <td className="p-3.5 text-right whitespace-nowrap">
                             <span className="font-mono tabular-nums font-bold text-neon-cyan block text-xs">
-                              {info.weightRemaining.toLocaleString('id-ID')} Kg
+                              {info.weightRemaining.toLocaleString('id-ID')} {item.unit || 'kg'}
                             </span>
                             <span className="text-[10px] text-text-low font-mono tabular-nums block">
-                              dari {item.weightKg.toLocaleString('id-ID')} Kg
+                              dari {item.weightKg.toLocaleString('id-ID')} {item.unit || 'kg'}
                             </span>
                             {/* Thin progress bar sisa stok */}
                             <div className="h-1.5 w-full bg-bg-0 border border-border-subtle rounded-full overflow-hidden mt-1">
@@ -1215,15 +1496,22 @@ export default function WasteB3View({
                           </td>
                           <td className="p-3.5 text-center whitespace-nowrap font-mono tabular-nums">
                             {info.weightRemaining > 0 ? (
-                              <span className={`px-2 py-0.5 rounded font-bold text-[10px] border ${
-                                remainDaysBatch < 0
-                                  ? 'bg-neon-red/15 text-neon-red border-neon-red/40 font-extrabold animate-critical-pulse'
-                                  : isNearLimit 
-                                  ? 'bg-neon-amber/15 text-neon-amber border-neon-amber/40 font-extrabold'
-                                  : 'bg-bg-2/70 text-text-mid border-border-subtle'
-                              }`}>
-                                {info.daysInTps}/{maxDaysBatch} hr
-                              </span>
+                              <div className="inline-flex flex-col items-center gap-0.5">
+                                <span className={`px-2 py-0.5 rounded font-bold text-[10px] border ${
+                                  remainDaysBatch < 0
+                                    ? 'bg-neon-red/15 text-neon-red border-neon-red/40 font-extrabold animate-critical-pulse'
+                                    : isNearLimit
+                                    ? 'bg-neon-amber/15 text-neon-amber border-neon-amber/40 font-extrabold'
+                                    : 'bg-bg-2/70 text-text-mid border-border-subtle'
+                                }`}>
+                                  {info.daysInTps}/{maxDaysBatch} hr
+                                </span>
+                                {info.ageOrigin === 'dateInFallback' && (
+                                  <span className="text-[10.5px] text-text-low font-sans">
+                                    dihitung dari tanggal masuk TPS
+                                  </span>
+                                )}
+                              </div>
                             ) : (
                               <span className="text-text-low">-</span>
                             )}
@@ -1278,6 +1566,21 @@ export default function WasteB3View({
                 </tbody>
               </table>
             </div>
+            {onLoadAllHistory && hasMoreOlder && (
+              <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-[11px] text-text-low">
+                  Tampilan awal memuat transaksi 12 bulan terakhir. Muat seluruh histori TPS untuk audit lengkap lintas tahun.
+                </span>
+                <button
+                  type="button"
+                  disabled={isLoadingOlder}
+                  onClick={onLoadAllHistory}
+                  className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
+                >
+                  {isLoadingOlder ? 'Memuat...' : 'Muat Seluruh Histori TPS (> 12 Bulan)'}
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -1724,68 +2027,426 @@ export default function WasteB3View({
                 </tbody>
               </table>
             </div>
+            {onLoadAllHistory && hasMoreOlder && (
+              <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-[11px] text-text-low">
+                  Tampilan awal memuat manifest 12 bulan terakhir. Muat seluruh histori TPS untuk audit lengkap lintas tahun.
+                </span>
+                <button
+                  type="button"
+                  disabled={isLoadingOlder}
+                  onClick={onLoadAllHistory}
+                  className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
+                >
+                  {isLoadingOlder ? 'Memuat...' : 'Muat Seluruh Histori TPS (> 12 Bulan)'}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* TAB 4: MASTER ATURAN MASA SIMPAN & LOKASI TPS (D-03) */}
+      {activeTab === 'master' && (
+        <div className="space-y-6 text-left">
+          {/* Rata-rata Timbulan 30 Hari Terakhir per Kode Limbah */}
+          <div className="glass-panel rounded-2xl p-5 space-y-3">
+            <div>
+              <h4 className="text-xs font-bold uppercase tracking-wider text-neon-cyan font-heading">
+                Informasi Pendukung Penentuan Band Timbulan (30 Hari Terakhir)
+              </h4>
+              <p className="text-[11px] text-text-mid mt-0.5">
+                Dihitung otomatis dari log masuk bersatuan <strong>kg</strong> dalam 30 hari terakhir sebagai acuan Superintendent memilih band timbulan (&gt;= 50 kg/hari atau &lt; 50 kg/hari). Penentuan band tetap dilakukan manual oleh Superintendent.
+              </p>
+            </div>
+            {Object.keys(avgDaily30dByCode).length === 0 ? (
+              <p className="text-xs text-text-low">Belum ada timbulan bersatuan kg pada 30 hari terakhir.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {Object.values(avgDaily30dByCode).map((stat) => (
+                  <div key={stat.code} className="px-3 py-2 rounded-xl bg-bg-2/70 border border-border-subtle text-xs font-mono">
+                    <span className="font-bold text-neon-amber">{stat.code}</span>:{' '}
+                    <span className="text-text-hi font-bold">{stat.avgDailyKg.toLocaleString('id-ID')} kg/hari</span>{' '}
+                    <span className="text-text-low text-[10px]">({stat.total30dKg.toLocaleString('id-ID')} kg / {stat.batchCount} batch)</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Master Aturan Masa Simpan LB3 (waste_storage_rules) */}
+          <div className="glass-panel rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <div>
+                <h4 className="text-sm font-bold text-text-hi font-heading">
+                  Master Aturan Masa Simpan Limbah B3 (waste_storage_rules)
+                </h4>
+                <p className="text-[11px] text-text-mid">
+                  Kode yang belum memiliki aturan terverifikasi di master ini tetap memakai katalog lama dengan label PERLU VERIFIKASI.
+                </p>
+              </div>
+              {editingRuleId && (
+                <button type="button" onClick={resetRuleForm} className="text-xs text-neon-cyan hover:underline cursor-pointer">
+                  + Tambah Aturan Baru
+                </button>
+              )}
+            </div>
+
+            {allowManageMaster && (
+              <form onSubmit={handleSaveRule} className="p-4 rounded-xl bg-bg-2/50 border border-border-subtle space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Kode Limbah *</label>
+                    <input type="text" required value={ruleCode} onChange={(e) => setRuleCode(e.target.value)} className="w-full px-3 py-1.5 text-xs font-mono" placeholder="Contoh: B105d" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Nama Limbah *</label>
+                    <input type="text" required value={ruleName} onChange={(e) => setRuleName(e.target.value)} className="w-full px-3 py-1.5 text-xs" placeholder="Minyak Pelumas Bekas" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Kategori</label>
+                    <select value={ruleCategory} onChange={(e) => setRuleCategory(e.target.value as any)} className="w-full px-3 py-1.5 text-xs">
+                      <option value="Kategori 1">Kategori 1</option>
+                      <option value="Kategori 2">Kategori 2</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Jenis Sumber</label>
+                    <select value={ruleSourceType} onChange={(e) => setRuleSourceType(e.target.value as any)} className="w-full px-3 py-1.5 text-xs">
+                      <option value="Sumber tidak spesifik">Sumber tidak spesifik</option>
+                      <option value="Sumber spesifik umum">Sumber spesifik umum</option>
+                      <option value="Sumber spesifik khusus">Sumber spesifik khusus</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Band Timbulan (Manual)</label>
+                    <select value={ruleGenBand} onChange={(e) => setRuleGenBand(e.target.value as any)} className="w-full px-3 py-1.5 text-xs">
+                      <option value=">= 50 kg/hari">&gt;= 50 kg/hari</option>
+                      <option value="< 50 kg/hari">&lt; 50 kg/hari</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Masa Simpan Maks (Hari)</label>
+                    <input type="number" min="1" max="730" value={ruleMaxDays} onChange={(e) => setRuleMaxDays(e.target.value)} className="w-full px-3 py-1.5 text-xs font-mono" placeholder="Kosongkan jika belum diverifikasi" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Nomor Rintek TPS</label>
+                    <input type="text" value={ruleRintekNo} onChange={(e) => setRuleRintekNo(e.target.value)} className="w-full px-3 py-1.5 text-xs" placeholder="Nomor Rincian Teknis" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Status Verifikasi</label>
+                    <select value={ruleVerification} onChange={(e) => setRuleVerification(e.target.value as any)} className="w-full px-3 py-1.5 text-xs">
+                      <option value="Perlu verifikasi">Perlu verifikasi</option>
+                      <option value="Terverifikasi">Terverifikasi</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Dasar Hukum *</label>
+                    <input type="text" required value={ruleLegalBasis} onChange={(e) => setRuleLegalBasis(e.target.value)} className="w-full px-3 py-1.5 text-xs" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Berlaku Mulai</label>
+                    <input type="date" value={ruleEffectiveFrom} onChange={(e) => setRuleEffectiveFrom(e.target.value)} className="w-full px-3 py-1.5 text-xs font-mono" />
+                  </div>
+                  <div className="flex items-end justify-end gap-2">
+                    {editingRuleId && (
+                      <button type="button" onClick={resetRuleForm} className="px-3 py-1.5 rounded-xl border border-border-subtle text-xs text-text-mid cursor-pointer">
+                        Batal
+                      </button>
+                    )}
+                    <button type="submit" disabled={savingRule} className="neon-btn-primary px-4 py-1.5 rounded-xl text-xs cursor-pointer disabled:opacity-50">
+                      {savingRule ? 'Menyimpan...' : editingRuleId ? 'Update Aturan' : 'Simpan Aturan'}
+                    </button>
+                  </div>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="neon-table text-left text-xs">
+                <thead>
+                  <tr className="text-[10px] font-mono uppercase">
+                    <th className="p-3">Kode</th>
+                    <th className="p-3">Nama Limbah</th>
+                    <th className="p-3">Kategori / Sumber</th>
+                    <th className="p-3">Band Timbulan</th>
+                    <th className="p-3 text-right">Masa Simpan</th>
+                    <th className="p-3">Rintek &amp; Dasar Hukum</th>
+                    <th className="p-3 text-center">Status</th>
+                    {allowManageMaster && <th className="p-3 text-center">Aksi</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {wasteStorageRules.length === 0 ? (
+                    <tr>
+                      <td colSpan={allowManageMaster ? 8 : 7} className="p-6 text-center text-text-low">
+                        Belum ada aturan masa simpan di master. Sistem memakai katalog fallback dengan label PERLU VERIFIKASI.
+                      </td>
+                    </tr>
+                  ) : (
+                    wasteStorageRules.map((r) => (
+                      <tr key={r.id}>
+                        <td className="p-3 font-mono font-bold text-neon-amber">{r.wasteCode}</td>
+                        <td className="p-3 font-semibold text-text-hi">{r.wasteName}</td>
+                        <td className="p-3 text-text-mid">{r.category} · {r.sourceType}</td>
+                        <td className="p-3 font-mono text-text-hi">{r.generationBand}</td>
+                        <td className="p-3 text-right font-mono font-bold text-neon-cyan">
+                          {r.maxStorageDays !== null ? `${r.maxStorageDays} hari` : 'Belum diisi'}
+                        </td>
+                        <td className="p-3 text-[11px] text-text-mid">
+                          {r.legalBasis} {r.rintekNo ? `(${r.rintekNo})` : ''}
+                        </td>
+                        <td className="p-3 text-center">
+                          <StatusBadge size="sm" status={r.verificationStatus} label={r.verificationStatus} />
+                        </td>
+                        {allowManageMaster && (
+                          <td className="p-3 text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingRuleId(r.id);
+                                  setRuleCode(r.wasteCode);
+                                  setRuleName(r.wasteName);
+                                  setRuleCategory(r.category);
+                                  setRuleSourceType(r.sourceType);
+                                  setRuleGenBand(r.generationBand);
+                                  setRuleMaxDays(r.maxStorageDays !== null ? String(r.maxStorageDays) : '');
+                                  setRuleLegalBasis(r.legalBasis);
+                                  setRuleRintekNo(r.rintekNo || '');
+                                  setRuleEffectiveFrom(r.effectiveFrom || '');
+                                  setRuleVerification(r.verificationStatus);
+                                  setRuleNotes(r.notes || '');
+                                }}
+                                className="p-1.5 text-neon-cyan bg-neon-cyan/10 rounded-lg cursor-pointer"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await wasteStorageRuleService.delete(r.id);
+                                  triggerToast('Aturan masa simpan dihapus.', 'info');
+                                }}
+                                className="p-1.5 text-neon-red bg-neon-red/10 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Master Lokasi & Kapasitas TPS (tps_locations) */}
+          <div className="glass-panel rounded-2xl p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-border-subtle pb-3">
+              <div>
+                <h4 className="text-sm font-bold text-text-hi font-heading">
+                  Master Lokasi &amp; Kapasitas TPS LB3 (tps_locations)
+                </h4>
+                <p className="text-[11px] text-text-mid">
+                  Kapasitas TPS dapat dibiarkan kosong (null) hingga nomor Rintek dan nilai izin terverifikasi. Utilisasi dihitung per TPS hanya pada satuan yang sama.
+                </p>
+              </div>
+              {editingTpsId && (
+                <button type="button" onClick={resetTpsForm} className="text-xs text-neon-cyan hover:underline cursor-pointer">
+                  + Tambah TPS Baru
+                </button>
+              )}
+            </div>
+
+            {allowManageMaster && (
+              <form onSubmit={handleSaveTps} className="p-4 rounded-xl bg-bg-2/50 border border-border-subtle space-y-3">
+                <div className="grid grid-cols-1 sm:grid-cols-5 gap-3">
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Nama TPS *</label>
+                    <input type="text" required value={tpsName} onChange={(e) => setTpsName(e.target.value)} className="w-full px-3 py-1.5 text-xs" placeholder="TPS B3 Utama" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Nomor Rintek</label>
+                    <input type="text" value={tpsRintekNo} onChange={(e) => setTpsRintekNo(e.target.value)} className="w-full px-3 py-1.5 text-xs" placeholder="Rintek-..." />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Kapasitas (Opsional)</label>
+                    <input type="number" min="0.001" step="0.001" value={tpsCapacityStr} onChange={(e) => setTpsCapacityStr(e.target.value)} className="w-full px-3 py-1.5 text-xs font-mono" placeholder="Kosongkan jika belum ada" />
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Satuan</label>
+                    <select value={tpsUnit} onChange={(e) => setTpsUnit(e.target.value as WasteUnit)} className="w-full px-3 py-1.5 text-xs font-mono">
+                      <option value="kg">kg</option>
+                      <option value="m3">m3</option>
+                      <option value="drum">drum</option>
+                      <option value="liter">liter</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">Verifikasi</label>
+                    <select value={tpsVerification} onChange={(e) => setTpsVerification(e.target.value as any)} className="w-full px-3 py-1.5 text-xs">
+                      <option value="Perlu verifikasi">Perlu verifikasi</option>
+                      <option value="Terverifikasi">Terverifikasi</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end gap-2">
+                  {editingTpsId && (
+                    <button type="button" onClick={resetTpsForm} className="px-3 py-1.5 rounded-xl border border-border-subtle text-xs text-text-mid cursor-pointer">
+                      Batal
+                    </button>
+                  )}
+                  <button type="submit" disabled={savingTps} className="neon-btn-primary px-4 py-1.5 rounded-xl text-xs cursor-pointer disabled:opacity-50">
+                    {savingTps ? 'Menyimpan...' : editingTpsId ? 'Update TPS' : 'Simpan TPS'}
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="overflow-x-auto">
+              <table className="neon-table text-left text-xs">
+                <thead>
+                  <tr className="text-[10px] font-mono uppercase">
+                    <th className="p-3">Nama TPS</th>
+                    <th className="p-3">Nomor Rintek</th>
+                    <th className="p-3 text-right">Kapasitas</th>
+                    <th className="p-3 text-center">Satuan</th>
+                    <th className="p-3 text-center">Status</th>
+                    {allowManageMaster && <th className="p-3 text-center">Aksi</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {tpsLocations.length === 0 ? (
+                    <tr>
+                      <td colSpan={allowManageMaster ? 6 : 5} className="p-6 text-center text-text-low">
+                        Belum ada data lokasi TPS di master `tps_locations`.
+                      </td>
+                    </tr>
+                  ) : (
+                    tpsLocations.map((t) => (
+                      <tr key={t.id}>
+                        <td className="p-3 font-bold text-text-hi">{t.name}</td>
+                        <td className="p-3 font-mono text-text-mid">{t.rintekNo || '-'}</td>
+                        <td className="p-3 text-right font-mono font-bold text-neon-cyan">
+                          {t.capacity !== null ? t.capacity.toLocaleString('id-ID') : 'Belum diisi'}
+                        </td>
+                        <td className="p-3 text-center font-mono">{t.unit}</td>
+                        <td className="p-3 text-center">
+                          <StatusBadge size="sm" status={t.verificationStatus} label={t.verificationStatus} />
+                        </td>
+                        {allowManageMaster && (
+                          <td className="p-3 text-center">
+                            <div className="flex items-center justify-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingTpsId(t.id);
+                                  setTpsName(t.name);
+                                  setTpsRintekNo(t.rintekNo || '');
+                                  setTpsCapacityStr(t.capacity !== null ? String(t.capacity) : '');
+                                  setTpsUnit(t.unit);
+                                  setTpsVerification(t.verificationStatus);
+                                  setTpsNotes(t.notes || '');
+                                }}
+                                className="p-1.5 text-neon-cyan bg-neon-cyan/10 rounded-lg cursor-pointer"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await tpsLocationService.delete(t.id);
+                                  triggerToast('Master TPS dihapus.', 'info');
+                                }}
+                                className="p-1.5 text-neon-red bg-neon-red/10 rounded-lg cursor-pointer"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
       {/* Modal Dialog Konfirmasi Hapus */}
-      {deleteConfirm && (
-        <ModalPortal>
-          <div id="delete-confirm-modal-b3" className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">
-            <div className="glass-panel border-neon-red/40 shadow-glow-red rounded-3xl p-6 max-w-sm w-full text-text-hi text-left">
-              <h3 className="text-sm font-bold text-text-hi flex items-center gap-2 font-heading">
-                <span className="p-1.5 rounded-lg bg-neon-red/15 text-neon-red border border-neon-red/30">
-                  <Trash2 size={16} />
-                </span>
-                Konfirmasi Hapus
-              </h3>
-              <p className="text-xs text-text-mid mt-3 leading-relaxed">
-                {deleteConfirm.message}
-              </p>
-              <div className="mt-3">
-                <label className="block text-[10px] font-bold uppercase text-text-mid mb-1">
-                  Alasan Penghapusan (Audit Trail)
-                </label>
-                <input
-                  type="text"
-                  value={deleteReason}
-                  onChange={(e) => setDeleteReason(e.target.value)}
-                  placeholder="Contoh: Duplikasi pencatatan / koreksi manifest"
-                  className="w-full px-3 py-1.5 text-xs"
-                />
-              </div>
-              <div className="flex justify-end gap-2 mt-5">
-                <button
-                  onClick={() => { setDeleteConfirm(null); setDeleteReason(''); }}
-                  className="px-3.5 py-2 rounded-xl text-xs bg-bg-2 hover:bg-bg-0 border border-border-subtle text-text-mid hover:text-text-hi font-bold transition-colors cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  onClick={async () => {
-                    const { id, type } = deleteConfirm;
-                    const reason = deleteReason.trim() || undefined;
-                    setDeleteConfirm(null);
-                    setDeleteReason('');
-                    try {
-                      if (type === 'in') {
-                        await onDeleteIn(id, reason);
-                      } else {
-                        await onDeleteOut(id, reason);
-                      }
-                    } catch (err: any) {
-                      // Ditangani oleh toast
-                    }
-                  }}
-                  className="px-3.5 py-2 rounded-xl text-xs neon-btn-danger font-bold transition-colors cursor-pointer"
-                >
-                  Hapus
-                </button>
-              </div>
+      <Modal
+        isOpen={Boolean(deleteConfirm)}
+        onClose={() => { setDeleteConfirm(null); setDeleteReason(''); }}
+        id="delete-confirm-modal-b3"
+        titleId="wasteb3-delete-title"
+        maxWidthClass="max-w-sm"
+        panelClassName="border-neon-red/40 shadow-glow-red rounded-3xl p-6 text-left"
+      >
+        {deleteConfirm && (
+          <>
+            <h3 id="wasteb3-delete-title" className="text-sm font-bold text-text-hi flex items-center gap-2 font-heading">
+              <span className="p-1.5 rounded-lg bg-neon-red/15 text-neon-red border border-neon-red/30">
+                <Trash2 size={16} />
+              </span>
+              Konfirmasi Hapus
+            </h3>
+            <p className="text-xs text-text-mid mt-3 leading-relaxed">
+              {deleteConfirm.message}
+            </p>
+            <div className="mt-3">
+              <label className="block text-[10.5px] font-bold uppercase text-text-mid mb-1">
+                Alasan Penghapusan (Audit Trail)
+              </label>
+              <input
+                type="text"
+                value={deleteReason}
+                onChange={(e) => setDeleteReason(e.target.value)}
+                placeholder="Contoh: Duplikasi pencatatan / koreksi manifest"
+                className="w-full px-3 py-1.5 text-xs"
+              />
             </div>
-          </div>
-        </ModalPortal>
-      )}
+            <div className="flex justify-end gap-2 mt-5">
+              <button
+                type="button"
+                onClick={() => { setDeleteConfirm(null); setDeleteReason(''); }}
+                className="px-3.5 py-2 rounded-xl text-xs bg-bg-2 hover:bg-bg-0 border border-border-subtle text-text-mid hover:text-text-hi font-bold transition-colors cursor-pointer"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={async () => {
+                  const { id, type } = deleteConfirm;
+                  const reason = deleteReason.trim() || undefined;
+                  setDeleteConfirm(null);
+                  setDeleteReason('');
+                  try {
+                    if (type === 'in') {
+                      await onDeleteIn(id, reason);
+                    } else {
+                      await onDeleteOut(id, reason);
+                    }
+                  } catch {
+                    // Ditangani oleh toast
+                  }
+                }}
+                className="px-3.5 py-2 rounded-xl text-xs neon-btn-danger font-bold transition-colors cursor-pointer"
+              >
+                Hapus
+              </button>
+            </div>
+          </>
+        )}
+      </Modal>
     </div>
   );
 }

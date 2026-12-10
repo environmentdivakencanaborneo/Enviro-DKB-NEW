@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import ModalPortal from './ModalPortal';
+import Modal from './Modal';
 import {
   EnvironmentalStandard,
   InternalThresholdsConfig,
@@ -88,8 +88,6 @@ export default function StandardsConfigModal({
     setPhMargin(internalThresholds.phMargin ?? 0.3);
     setSolidWasteTargetPct(internalThresholds.solidWasteTargetPct ?? 30);
   }, [internalThresholds]);
-
-  if (!isOpen) return null;
 
   const displayList: EnvironmentalStandard[] =
     standards.length > 0 ? standards : (INITIAL_STANDARDS_SEED as EnvironmentalStandard[]);
@@ -280,9 +278,13 @@ export default function StandardsConfigModal({
   };
 
   return (
-    <ModalPortal>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-bg-0/75 backdrop-blur-md animate-fade-in">
-        <div className="glass-panel rounded-2xl w-full max-w-4xl max-h-[90vh] flex flex-col overflow-hidden text-left text-text-hi">
+    <Modal
+      isOpen={isOpen}
+      onClose={onClose}
+      titleId="standards-config-modal-title"
+      maxWidthClass="max-w-4xl"
+      panelClassName="flex flex-col overflow-hidden text-left text-text-hi"
+    >
           {/* Header */}
           <div className="px-6 py-4 border-b border-border-neon flex items-center justify-between bg-bg-2/60">
             <div className="flex items-center gap-2.5">
@@ -290,7 +292,7 @@ export default function StandardsConfigModal({
                 <Sliders className="w-4 h-4" />
               </div>
               <div>
-                <h3 className="text-sm font-bold text-text-hi font-heading">
+                <h3 id="standards-config-modal-title" className="text-sm font-bold text-text-hi font-heading">
                   Kelola Baku Mutu Lingkungan &amp; Ambang Internal
                 </h3>
                 <p className="text-[11px] text-text-mid font-mono">
@@ -300,8 +302,10 @@ export default function StandardsConfigModal({
             </div>
             <button
               type="button"
+              aria-label="Tutup konfigurasi baku mutu"
+              title="Tutup (Esc)"
               onClick={onClose}
-              className="p-1.5 rounded-lg text-text-mid hover:text-text-hi hover:bg-bg-1 transition-colors cursor-pointer"
+              className="p-2 min-w-10 min-h-10 flex items-center justify-center rounded-lg text-text-mid hover:text-text-hi hover:bg-bg-1 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -929,8 +933,6 @@ export default function StandardsConfigModal({
               Tutup
             </button>
           </div>
-        </div>
-      </div>
-    </ModalPortal>
+    </Modal>
   );
 }

@@ -4,7 +4,7 @@
  */
 
 import { doc, getDoc, setDoc, serverTimestamp } from 'firebase/firestore';
-import { db, auth, handleFirestoreError, OperationType } from '../utils/firebaseAuth';
+import { db, handleFirestoreError, OperationType } from '../utils/firebaseAuth';
 import { UserSignature } from '../types';
 import { triggerToast } from '../utils/errorHandler';
 

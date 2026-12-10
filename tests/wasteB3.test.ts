@@ -2,11 +2,13 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   buildWasteLedger,
+  compute30DayAvgDailyByWasteCode,
+  computeTpsUtilizationByUnit,
   getAvailableStockAtDate,
   simulateOutflowValidation,
 } from '../src/utils/wasteLedger';
 import { getMaxStorageDaysForWaste, WasteCatalogItem } from '../src/constants/wasteCatalog';
-import type { WasteIn, WasteOut } from '../src/types';
+import type { TpsLocation, WasteIn, WasteOut, WasteStorageRule } from '../src/types';
 
 const TEST_CATALOG: WasteCatalogItem[] = [
   {
@@ -257,5 +259,149 @@ describe('Limbah B3 — FIFO Ledger, Masa Simpan & Koreksi Stok (Section 7.C)', 
 
     const unknown = getMaxStorageDaysForWaste('Limbah Laboratorium Khusus', 'A106d', TEST_CATALOG);
     assert.equal(unknown.verificationStatus, 'PERLU VERIFIKASI');
+  });
+
+  it('8 [D-03]. Umur simpan menggunakan generatedDate bila ada dan jatuh ke dateIn dengan penanda dateInFallback', () => {
+    const wasteIn: WasteIn[] = [
+      {
+        id: 'WI-GEN',
+        dateIn: '2026-04-05',
+        generatedDate: '2026-04-01',
+        wasteType: 'Oli Bekas / Pelumas Bekas',
+        source: 'Workshop',
+        weightKg: 50,
+        unit: 'kg',
+        characteristic: 'Flammable',
+        code: 'B105d',
+        tpsLocation: 'TPS Utama',
+        officer: 'Budi',
+      },
+      {
+        id: 'WI-FALLBACK',
+        dateIn: '2026-04-05',
+        wasteType: 'Kemasan Terkontaminasi B3',
+        source: 'Workshop',
+        weightKg: 30,
+        unit: 'kg',
+        characteristic: 'Toxic',
+        code: 'B107d',
+        tpsLocation: 'TPS Utama',
+        officer: 'Budi',
+      },
+    ];
+
+    const ledger = buildWasteLedger(wasteIn, [], { asOfDate: '2026-04-15', catalog: TEST_CATALOG });
+    assert.equal(ledger.inById['WI-GEN'].ageOrigin, 'generatedDate');
+    assert.equal(ledger.inById['WI-GEN'].daysInTps, 14);
+    assert.equal(ledger.inById['WI-FALLBACK'].ageOrigin, 'dateInFallback');
+    assert.equal(ledger.inById['WI-FALLBACK'].daysInTps, 10);
+  });
+
+  it('9 [D-03]. Master waste_storage_rules terverifikasi mengalahkan katalog lama, dan rata-rata 30 hari + utilisasi TPS per satuan', () => {
+    const masterRules: WasteStorageRule[] = [
+      {
+        id: 'WSR-B105D',
+        wasteCode: 'B105d',
+        wasteName: 'Oli Bekas / Pelumas Bekas',
+        category: 'Kategori 2',
+        sourceType: 'Sumber tidak spesifik',
+        generationBand: '< 50 kg/hari',
+        maxStorageDays: 365,
+        legalBasis: 'PP 22/2021 Lamp. IX & Rintek DKB',
+        rintekNo: 'SK-RINTEK-01/2026',
+        verificationStatus: 'Terverifikasi',
+      },
+      {
+        id: 'WSR-A102D-DRAFT',
+        wasteCode: 'A102d',
+        wasteName: 'Aki / Baterai Bekas',
+        category: 'Kategori 1',
+        sourceType: 'Sumber tidak spesifik',
+        generationBand: '>= 50 kg/hari',
+        maxStorageDays: null,
+        legalBasis: 'PP 22/2021',
+        verificationStatus: 'Perlu verifikasi',
+      },
+    ];
+
+    const wasteIn: WasteIn[] = [
+      {
+        id: 'WI-MASTER',
+        dateIn: '2026-04-01',
+        generatedDate: '2026-04-01',
+        wasteType: 'Oli Bekas / Pelumas Bekas',
+        source: 'WS',
+        weightKg: 300,
+        unit: 'kg',
+        characteristic: 'Flammable',
+        code: 'B105d',
+        tpsLocation: 'TPS Utama',
+        officer: 'Budi',
+      },
+      {
+        id: 'WI-DRUM',
+        dateIn: '2026-04-10',
+        wasteType: 'Oli Bekas / Pelumas Bekas',
+        source: 'WS',
+        weightKg: 4,
+        unit: 'drum',
+        characteristic: 'Flammable',
+        code: 'B105d',
+        tpsLocation: 'TPS Utama',
+        officer: 'Budi',
+      },
+      {
+        id: 'WI-UNVERIFIED',
+        dateIn: '2026-04-01',
+        wasteType: 'Aki / Baterai Bekas',
+        source: 'WS',
+        weightKg: 25,
+        unit: 'kg',
+        characteristic: 'Corrosive',
+        code: 'A102d',
+        tpsLocation: 'TPS Utama',
+        officer: 'Budi',
+      },
+    ];
+
+    const ledger = buildWasteLedger(wasteIn, [], {
+      asOfDate: '2026-04-15',
+      catalog: TEST_CATALOG,
+      wasteStorageRules: masterRules,
+    });
+    assert.equal(ledger.inById['WI-MASTER'].maxStorageDays, 365);
+    assert.equal(ledger.inById['WI-MASTER'].verificationStatus, 'Terverifikasi');
+    assert.equal(ledger.inById['WI-UNVERIFIED'].verificationStatus, 'PERLU VERIFIKASI');
+
+    // Rata-rata 30 hari hanya menjumlahkan satuan kg
+    const avg30 = compute30DayAvgDailyByWasteCode(wasteIn, '2026-04-15');
+    assert.equal(avg30['B105d'].total30dKg, 300);
+    assert.equal(avg30['B105d'].avgDailyKg, 10);
+
+    // Utilisasi TPS hanya menghitung satuan yang sama (kg), memisahkan satuan drum ke mismatchedUnits
+    const tpsList: TpsLocation[] = [
+      {
+        id: 'TPS-1',
+        name: 'TPS Utama',
+        rintekNo: 'SK-RINTEK-01/2026',
+        capacity: 1000,
+        unit: 'kg',
+        verificationStatus: 'Terverifikasi',
+      },
+      {
+        id: 'TPS-UNSET',
+        name: 'TPS Cadangan',
+        capacity: null,
+        unit: 'kg',
+        verificationStatus: 'Perlu verifikasi',
+      },
+    ];
+    const util = computeTpsUtilizationByUnit(wasteIn, ledger, tpsList, '2026-04-15');
+    assert.equal(util[0].usedAmount, 325);
+    assert.equal(util[0].utilizationPct, 32.5);
+    assert.equal(util[0].remainingCapacity, 675);
+    assert.deepEqual(util[0].mismatchedUnits, [{ unit: 'drum', amount: 4 }]);
+    assert.equal(util[1].capacity, null);
+    assert.equal(util[1].utilizationPct, null);
   });
 });

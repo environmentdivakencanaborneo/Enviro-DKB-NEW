@@ -36,7 +36,10 @@ export type {
 export interface WastewaterPhoto {
   id: string;
   wastewaterId: string;
-  dataUrl: string;
+  dataUrl?: string;
+  storagePath?: string;
+  downloadUrl?: string;
+  sha256?: string;
   mimeType: 'image/jpeg';
   width: number;
   height: number;
@@ -122,7 +125,7 @@ export interface ReclamationGuarantee {
   id: string;
   guaranteeNo: string;
   periodYear?: number;
-  guaranteeType: 'Bank Guarantee' | 'Time Deposit' | 'Environmental Bond';
+  guaranteeType: string;
   bankType?: 'Bank Pemerintah' | 'Lainnya';
   guaranteeCategory?: 'Jaminan Reklamasi' | 'Jaminan Pascatambang';
   value: number;
@@ -131,14 +134,128 @@ export interface ReclamationGuarantee {
   dueDate: string;
   status: 'Active' | 'Renewal Needed' | 'Claimed' | 'Released';
   docUrl?: string;
+  releaseRequestedAt?: string | null;
+  releaseApprovedAmount?: number | null;
+  releaseApprovedAt?: string | null;
+  releaseDocNo?: string | null;
+}
+
+export interface GuaranteeTypesMaster {
+  id?: string;
+  types: string[];
+  notes?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+export interface GuaranteeObligation {
+  id: string;
+  year: number;
+  category: 'Jaminan Reklamasi' | 'Jaminan Pascatambang';
+  requiredAmount: number;
+  decreeNo: string;
+  decreeDate?: string | null;
+  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
+  notes?: string | null;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+export interface ReclamationCriterionItem {
+  id: string;
+  category: string;
+  indicator: string;
+  weightPct: number | null;
+  measurementMethod?: string;
+  legalBasis?: string;
+  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
+  notes?: string;
+}
+
+export interface ReclamationCriteriaMaster {
+  id?: string;
+  regulationBasis: string;
+  criteria: ReclamationCriterionItem[];
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+export interface ReclamationAssessmentScore {
+  criterionId: string;
+  label: string;
+  scorePct: number | null;
+  weightPct: number | null;
+  notes?: string;
+}
+
+export interface ReclamationAssessment {
+  id: string;
+  planId?: string | null;
+  blockName: string;
+  assessmentDate: string;
+  assessor: string;
+  areaHa: number;
+  plantedCount: number;
+  aliveCount: number;
+  survivalPct: number | null;
+  densityPerHa: number | null;
+  criteriaScores: ReclamationAssessmentScore[];
+  totalWeightedScore: number | null;
+  evaluationStatus: 'DINILAI' | 'BELUM DIEVALUASI';
+  status?: 'Draft' | 'Final';
+  evidenceUrl?: string | null;
+  notes?: string | null;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+export type WasteUnit = 'kg' | 'm3' | 'drum' | 'liter';
+
+export interface WasteStorageRule {
+  id: string;
+  wasteCode: string;
+  wasteName: string;
+  category: 'Kategori 1' | 'Kategori 2';
+  sourceType: 'Sumber tidak spesifik' | 'Sumber spesifik umum' | 'Sumber spesifik khusus';
+  generationBand: '>= 50 kg/hari' | '< 50 kg/hari';
+  maxStorageDays: number | null;
+  legalBasis: string;
+  rintekNo?: string | null;
+  effectiveFrom?: string | null;
+  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
+  notes?: string | null;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+export interface TpsLocation {
+  id: string;
+  name: string;
+  rintekNo?: string | null;
+  capacity: number | null;
+  unit: WasteUnit;
+  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
+  notes?: string | null;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
 }
 
 export interface WasteIn {
   id: string;
   dateIn: string;
+  generatedDate?: string;
   wasteType: string;
   source: string;
   weightKg: number;
+  unit?: WasteUnit;
   characteristic: 'Flammable' | 'Toxic' | 'Corrosive' | 'Reactive' | 'Infectious';
   code: string; // Lampiran IX PP No. 22 Tahun 2021 jo. Permen LHK No. 6 Tahun 2021
   tpsLocation: string;
@@ -155,6 +272,7 @@ export interface WasteOut {
   dateOut: string;
   wasteType: string;
   weightKg: number;
+  unit?: WasteUnit;
   destination: string;
   transporter: string;
   manifestNo: string;
@@ -174,18 +292,22 @@ export interface BatchWarning {
   daysRemaining: number;
   maxStorageDays: number;
   entryDate: string;
+  generatedDate?: string;
+  ageOrigin?: 'generatedDate' | 'dateInFallback';
   verificationStatus?: 'Terverifikasi' | 'PERLU VERIFIKASI';
 }
 
 export interface WasteStock {
   wasteType: string;
   code: string;
+  unit?: WasteUnit;
   totalIn: number;
   totalOut: number;
   currentStock: number;
   earliestDateIn: string | null;
   daysInTps: number;
   maxStorageDays: number;
+  avgDaily30d?: number;
   storageBasis?: string;
   verificationStatus?: 'Terverifikasi' | 'PERLU VERIFIKASI';
   batchWarnings?: BatchWarning[];
@@ -202,10 +324,12 @@ export interface WasteBatchAllocation {
 export interface WasteInLedgerInfo {
   weightUsed: number;
   weightRemaining: number;
+  unit?: WasteUnit;
   status: 'Tersedia' | 'Sebagian Keluar' | 'Habis';
   daysInTps: number;
   daysRemaining: number;
   maxStorageDays: number;
+  ageOrigin?: 'generatedDate' | 'dateInFallback';
   verificationStatus?: 'Terverifikasi' | 'PERLU VERIFIKASI';
 }
 
@@ -270,10 +394,23 @@ export interface AlertNotification {
   clearedBy?: string[]; // track users who have read system notifications
 }
 
+export type FirestoreTimestampValue =
+  | string
+  | Date
+  | {
+      toDate?: () => Date;
+      toMillis?: () => number;
+      seconds?: number;
+      _seconds?: number;
+      nanoseconds?: number;
+      _nanoseconds?: number;
+    };
+
 export interface UserProfile {
   uid?: string;
   name: string;
   fullName?: string;
+  displayName?: string;
   email: string;
   company?: string;
   phone?: string;
@@ -286,20 +423,20 @@ export interface UserProfile {
   role: string;
   isApproved?: boolean;
   emailVerified?: boolean;
-  createdAt?: string;
-  updatedAt?: string;
-  lastLogin?: string | null;
+  createdAt?: FirestoreTimestampValue | null;
+  updatedAt?: FirestoreTimestampValue | null;
+  lastLogin?: FirestoreTimestampValue | null;
   loginCount?: number;
   approvedBy?: string | null;
-  approvedAt?: string | null;
+  approvedAt?: FirestoreTimestampValue | null;
   rejectedBy?: string | null;
-  rejectedAt?: string | null;
+  rejectedAt?: FirestoreTimestampValue | null;
   rejectReason?: string | null;
   isActive?: boolean;
   deleted?: boolean;
-  deletedAt?: string | null;
+  deletedAt?: FirestoreTimestampValue | null;
   deletedBy?: string | null;
-  claimsUpdatedAt?: any;
+  claimsUpdatedAt?: FirestoreTimestampValue | null;
 }
 
 export interface PermissionMatrixItem {
@@ -746,18 +883,42 @@ export type GhgActivityCategory =
   | 'Perubahan Lahan Terbuka'
   | 'Lainnya';
 
+export type GhgGwpSetId = 'IPCC_AR5' | 'IPCC_AR6' | 'CUSTOM';
+
+export interface GhgGwpSetEntry {
+  id: GhgGwpSetId;
+  label: string;
+  co2Gwp: number | null;
+  ch4Gwp: number | null;
+  n2oGwp: number | null;
+  referenceSource: string;
+  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
+}
+
+export interface GhgGwpSetsMaster {
+  id?: string;
+  sets: GhgGwpSetEntry[];
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
 export interface GhgEmissionFactorData {
   id: string;
   activityCategory: GhgActivityCategory;
   factorName: string;
   unit: string; // cth: "Liter", "kWh", "kg", "Ha"
   factorKgCo2ePerUnit: number;
+  co2KgPerUnit?: number | null;
+  ch4KgPerUnit?: number | null;
+  n2oKgPerUnit?: number | null;
+  gwpSet?: GhgGwpSetId | null;
+  factorSource?: string | null;
   gasScope: 'Scope 1 (Emisi Langsung)' | 'Scope 2 (Energi Tidak Langsung)' | 'Scope 3 / Lahan';
   referenceSource: string; // Wajib diisi pengguna (IPCC / KLH/BPLH / ESDM)
   effectiveYear: number;
-  gwpReference?: string;
+  gwpReference?: string | null;
   verificationStatus?: 'Terverifikasi' | 'PERLU VERIFIKASI';
-  notes?: string;
+  notes?: string | null;
   createdAt?: any;
   createdBy?: string;
   updatedAt?: any;
@@ -773,15 +934,22 @@ export interface GhgActivityData {
   sourceLocation: string;
   quantity: number;
   unit: string;
-  factorId?: string;
-  factorNameSnapshot?: string;
+  factorId?: string | null;
+  factorNameSnapshot?: string | null;
   factorValueSnapshot?: number | null;
-  referenceSourceSnapshot?: string;
-  gasScopeSnapshot?: string;
-  categorySnapshot?: string;
-  unitSnapshot?: string;
+  referenceSourceSnapshot?: string | null;
+  gasScopeSnapshot?: string | null;
+  categorySnapshot?: string | null;
+  unitSnapshot?: string | null;
   effectiveYearSnapshot?: number | null;
-  gwpSnapshot?: string;
+  gwpSnapshot?: string | null;
+  gwpSetSnapshot?: Record<string, any> | null;
+  co2Kg?: number | null;
+  ch4Kg?: number | null;
+  n2oKg?: number | null;
+  co2eFromCo2T?: number | null;
+  co2eFromCh4T?: number | null;
+  co2eFromN2oT?: number | null;
   verificationStatusSnapshot?: 'Terverifikasi' | 'PERLU VERIFIKASI';
   calculationStatus?: 'TERHITUNG' | 'BELUM TERHITUNG' | 'PERLU VERIFIKASI';
   calculationNote?: string;
@@ -794,6 +962,8 @@ export interface GhgActivityData {
   updatedAt?: any;
   updatedBy?: string;
 }
+
+export type PermissionMatrixMap = Record<string, Record<string, boolean>>;
 
 export type AuditActionType =
   | 'insert'

@@ -43,6 +43,9 @@ interface AmdTreatmentViewProps {
   canEdit: boolean;
   canDelete: boolean;
   onUnauthorizedAction: (action: string) => void;
+  hasMoreOlder?: boolean;
+  isLoadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 
 export default function AmdTreatmentView({
@@ -51,6 +54,9 @@ export default function AmdTreatmentView({
   canEdit,
   canDelete,
   onUnauthorizedAction,
+  hasMoreOlder = true,
+  isLoadingOlder = false,
+  onLoadOlder,
 }: AmdTreatmentViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Memenuhi' | 'Warning' | 'Tidak Memenuhi'>('ALL');
@@ -466,6 +472,21 @@ export default function AmdTreatmentView({
             </table>
           )}
         </div>
+        {onLoadOlder && hasMoreOlder && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px] text-text-low">
+              Tampilan awal memuat 12 bulan terakhir. Muat data historis sebelum periode tersebut jika diperlukan.
+            </span>
+            <button
+              type="button"
+              disabled={isLoadingOlder}
+              onClick={onLoadOlder}
+              className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
+            >
+              {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Form Modal */}

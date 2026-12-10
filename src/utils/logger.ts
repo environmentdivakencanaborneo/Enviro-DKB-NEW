@@ -9,18 +9,18 @@ type LogLevel = 'debug' | 'info' | 'warn' | 'error';
 class Logger {
   private isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } })?.env?.DEV);
 
-  private formatMessage(level: LogLevel, message: string, data?: any) {
+  private formatMessage(level: LogLevel, message: string) {
     const timestamp = new Date().toISOString();
     return `[EEMS ${level.toUpperCase()}] ${timestamp} - ${message}`;
   }
 
-  debug(message: string, data?: any) {
+  debug(message: string, data?: unknown) {
     if (this.isDev) {
       console.debug(this.formatMessage('debug', message), data !== undefined ? data : '');
     }
   }
 
-  info(message: string, data?: any) {
+  info(message: string, data?: unknown) {
     if (this.isDev) {
       console.info(this.formatMessage('info', message), data !== undefined ? data : '');
     }

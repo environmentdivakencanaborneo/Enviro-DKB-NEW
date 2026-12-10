@@ -1,34 +1,105 @@
 import express from "express";
+import fs from "fs";
 import path from "path";
+import helmet from "helmet";
+import compression from "compression";
 import { createServer as createViteServer } from "vite";
+
+const pkgJson = JSON.parse(
+  fs.readFileSync(path.join(process.cwd(), "package.json"), "utf-8")
+) as { version?: string };
+const APP_VERSION = pkgJson.version || "3.3.0";
 
 async function startServer() {
   const app = express();
   const PORT = 3000;
+  const isProd = process.env.NODE_ENV === "production";
 
-  app.use(express.json());
+  const strictStandalone = process.env.STANDALONE_STRICT_CSP === "true";
+  const frameAncestors = strictStandalone
+    ? ["'none'"]
+    : [
+        "'self'",
+        "https://aistudio.google.com",
+        "https://*.google.com",
+        "https://*.usercontent.goog",
+      ];
+
+  app.disable("x-powered-by");
+  app.use(compression());
+  app.use(
+    helmet({
+      xFrameOptions: strictStandalone ? { action: "deny" } : false,
+      crossOriginEmbedderPolicy: false,
+      crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+      contentSecurityPolicy: {
+        directives: {
+          defaultSrc: ["'self'"],
+          scriptSrc: [
+            "'self'",
+            ...(isProd ? [] : ["'unsafe-inline'"]),
+            "https://www.google.com",
+            "https://www.gstatic.com",
+            "https://apis.google.com",
+          ],
+          styleSrc: ["'self'", "'unsafe-inline'", "https://fonts.googleapis.com"],
+          fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
+          imgSrc: [
+            "'self'",
+            "data:",
+            "blob:",
+            "https://firebasestorage.googleapis.com",
+            "https://*.firebasestorage.app",
+            "https://storage.googleapis.com",
+            "https://lh3.googleusercontent.com",
+            "https://*.googleusercontent.com",
+          ],
+          connectSrc: [
+            "'self'",
+            "https://*.googleapis.com",
+            "https://*.firebaseio.com",
+            "https://*.firebasestorage.app",
+            "https://firestore.googleapis.com",
+            "https://identitytoolkit.googleapis.com",
+            "https://securetoken.googleapis.com",
+            "https://firebasestorage.googleapis.com",
+            "https://storage.googleapis.com",
+            "https://*.cloudfunctions.net",
+            "https://accounts.google.com",
+            "https://www.google.com",
+            ...(isProd ? [] : ["ws:", "wss:"]),
+          ],
+          workerSrc: ["'self'", "blob:"],
+          frameSrc: [
+            "'self'",
+            "https://*.firebaseapp.com",
+            "https://accounts.google.com",
+            "https://www.google.com",
+          ],
+          frameAncestors,
+          objectSrc: ["'none'"],
+          baseUri: ["'self'"],
+          formAction: ["'self'"],
+          upgradeInsecureRequests: isProd ? [] : null,
+        },
+      },
+    })
+  );
 
   // API endpoints FIRST
-  app.get("/api/system-info", (req, res) => {
+  app.get("/api/system-info", (_req, res) => {
     res.json({
       status: "online",
-      systemName: "DEM — Diva Enviro Monitor (PT Diva Kencana Borneo)",
-      frameworks: [
-        "PP No. 22 Tahun 2021 & Permen LHK No. 6 Tahun 2021 (Limbah B3)",
-        "Kepmen LH No. 113 Tahun 2003 dan SK Pertek Air Limbah PT DKB No. 503/IPAL-LH/DPM-PTSP/2021",
-        "Kepmen ESDM No. 344.K/MB.01/MEM.B/2025 (Reklamasi & Pascatambang)"
-      ],
-      lastUpdated: process.env.BUILD_DATE || new Date().toISOString().slice(0, 10),
-      contact: "environmentdivakencanaborneo@gmail.com"
+      version: APP_VERSION,
     });
   });
 
-  app.get("/api/health", (req, res) => {
+  app.get("/api/health", (_req, res) => {
     res.json({ status: "ok", uptime: process.uptime() });
   });
 
   // Vite middleware for development / asset streaming
-  if (process.env.NODE_ENV !== "production") {
+  if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },
       appType: "spa",
@@ -36,8 +107,23 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
-    
+    app.use(
+      "/assets",
+      express.static(path.join(distPath, "assets"), {
+        maxAge: "1y",
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distPath, {
+        setHeaders: (res, filePath) => {
+          if (path.basename(filePath) === "index.html") {
+            res.setHeader("Cache-Control", "no-cache");
+          }
+        },
+      })
+    );
+
     // API/Assets 404 handler: if requesting a file with extension but not found in express.static
     app.use((req, res, next) => {
       if (req.path.includes(".")) {
@@ -47,7 +133,8 @@ async function startServer() {
       }
     });
 
-    app.get("*", (req, res) => {
+    app.get("*", (_req, res) => {
+      res.setHeader("Cache-Control", "no-cache");
       res.sendFile(path.join(distPath, "index.html"));
     });
   }

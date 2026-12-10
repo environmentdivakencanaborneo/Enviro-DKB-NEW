@@ -5,8 +5,15 @@
 
 import { initializeApp } from 'firebase/app';
 import { getAuth } from 'firebase/auth';
-import { getFirestore } from 'firebase/firestore';
+import {
+  getFirestore,
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
+  type Firestore,
+} from 'firebase/firestore';
 import { getFunctions } from 'firebase/functions';
+import { getStorage } from 'firebase/storage';
 import { initializeAppCheck, ReCaptchaEnterpriseProvider } from 'firebase/app-check';
 import { logger } from './logger';
 import { triggerToast } from './errorHandler';
@@ -16,7 +23,30 @@ import firebaseConfig from '../../firebase-applet-config.json';
 const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
 const dbId = (firebaseConfig as any).firestoreDatabaseId;
-export const db = dbId && dbId !== '(default)' ? getFirestore(app, dbId) : getFirestore(app);
+
+function createFirestoreInstance(): Firestore {
+  const targetDbId = dbId && dbId !== '(default)' ? dbId : undefined;
+  const canUseIndexedDb = typeof window !== 'undefined' && typeof indexedDB !== 'undefined';
+  if (!canUseIndexedDb) {
+    return targetDbId ? getFirestore(app, targetDbId) : getFirestore(app);
+  }
+  try {
+    return initializeFirestore(
+      app,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      },
+      targetDbId
+    );
+  } catch {
+    return targetDbId ? getFirestore(app, targetDbId) : getFirestore(app);
+  }
+}
+
+export const db = createFirestoreInstance();
+export const storage = getStorage(app);
 
 // Cloud Functions Gen 2 client instance (region dikonfigurasi via env/config bila berbeda dari default)
 const functionsRegion =
@@ -32,6 +62,11 @@ const configRecaptchaKey = ((firebaseConfig as any).recaptchaSiteKey as string |
 const recaptchaSiteKey = envRecaptchaKey || configRecaptchaKey;
 
 export const isAppCheckConfigured = recaptchaSiteKey.length > 0;
+let appCheckInitialized = false;
+
+export function isAppCheckActive(): boolean {
+  return Boolean(isAppCheckConfigured && appCheckInitialized);
+}
 
 if (typeof window !== 'undefined') {
   if (recaptchaSiteKey) {
@@ -40,7 +75,9 @@ if (typeof window !== 'undefined') {
         provider: new ReCaptchaEnterpriseProvider(recaptchaSiteKey),
         isTokenAutoRefreshEnabled: true,
       });
+      appCheckInitialized = true;
     } catch (err) {
+      appCheckInitialized = false;
       logger.warn('Gagal menginisialisasi Firebase App Check:', err);
     }
   } else {

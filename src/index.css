@@ -1,5 +1,4 @@
-/* 1. Import Fonts: Space Grotesk (Headings), Inter (Body), JetBrains Mono (Data & Codes) */
-@import url('https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap');
+/* 1. Fonts loaded in index.html; Tailwind v4 entry */
 @import "tailwindcss";
 @custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
 
@@ -22,7 +21,7 @@
 
   --theme-text-hi: #E6F1FF;
   --theme-text-mid: #9FB3C8;
-  --theme-text-low: #64748B;
+  --theme-text-low: #8296AD;
   --theme-text-muted-aa: #8FA3BA;
 
   --theme-glow-cyan: 0 0 0 1px rgba(0, 240, 255, 0.35), 0 0 18px rgba(0, 240, 255, 0.25);
@@ -159,6 +158,11 @@ table td.text-right {
 :where(button, a, input, select, textarea, [tabindex]):focus-visible {
   outline: 2px solid var(--theme-neon-cyan);
   outline-offset: 2px;
+}
+
+:where(button:disabled, [aria-disabled="true"]) {
+  cursor: not-allowed;
+  opacity: 0.55;
 }
 
 /* Mobile 44px Touch Targets */

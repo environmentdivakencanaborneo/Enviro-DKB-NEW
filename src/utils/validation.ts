@@ -32,6 +32,15 @@ const optionalCalendarDateSchema = (label = 'tanggal') =>
     .optional()
     .nullable();
 
+const optionalHttpUrlSchema = (label = 'URL') =>
+  z
+    .string()
+    .trim()
+    .max(1500, `${label} maksimal 1500 karakter`)
+    .refine((v) => v === '' || /^https?:\/\//i.test(v), {
+      message: `${label} harus diawali http:// atau https://`,
+    });
+
 const complianceConclusionSchema = z
   .enum(['MEMENUHI', 'TIDAK MEMENUHI', 'DATA TIDAK LENGKAP', 'BELUM DIEVALUASI', 'TIDAK BERLAKU'])
   .optional();
@@ -152,7 +161,10 @@ export const WqLocationSchema = z.object({
 export const WastewaterPhotoSchema = z.object({
   id: z.string().min(1, "ID foto wajib diisi"),
   wastewaterId: z.string().min(1, "ID catatan air limbah wajib diisi"),
-  dataUrl: z.string().min(1, "Data URL foto wajib diisi"),
+  dataUrl: z.string().optional(),
+  storagePath: z.string().trim().max(300).optional(),
+  downloadUrl: z.string().trim().max(2000).optional(),
+  sha256: z.string().trim().max(128).optional(),
   mimeType: z.literal('image/jpeg'),
   width: z.number().positive(),
   height: z.number().positive(),
@@ -160,6 +172,8 @@ export const WastewaterPhotoSchema = z.object({
   takenAt: z.string().min(1, "Waktu pengambilan foto wajib diisi"),
   createdBy: z.string().min(1, "Petugas pengunggah wajib diisi"),
   createdAt: z.any().optional(),
+}).refine((val) => Boolean(val.dataUrl || val.downloadUrl), {
+  message: "Foto sampling wajib memiliki URL Storage atau dataUrl",
 });
 
 export const SurfaceWaterSchema = z.object({
@@ -278,7 +292,7 @@ export const ReclamationGuaranteeSchema = z.object({
   id: z.string().min(1, "ID wajib diisi"),
   guaranteeNo: z.string().trim().min(1, "Nomor jaminan wajib diisi"),
   periodYear: z.number().int().min(2000).max(2100).optional().nullable(),
-  guaranteeType: z.enum(["Bank Guarantee", "Time Deposit", "Environmental Bond"]),
+  guaranteeType: z.string().trim().min(2, "Tipe jaminan wajib diisi").max(100),
   bankType: z.enum(["Bank Pemerintah", "Lainnya"]).optional().nullable(),
   guaranteeCategory: z.enum(["Jaminan Reklamasi", "Jaminan Pascatambang"]).optional().nullable(),
   value: z.number().min(0, "Nilai jaminan tidak boleh negatif"),
@@ -287,14 +301,22 @@ export const ReclamationGuaranteeSchema = z.object({
   dueDate: z.string().regex(dateRegex, "Format tanggal jatuh tempo harus YYYY-MM-DD"),
   status: z.enum(["Active", "Renewal Needed", "Claimed", "Released"]),
   docUrl: z.string().trim().optional().nullable(),
+  releaseRequestedAt: optionalCalendarDateSchema('tanggal pengajuan pencairan'),
+  releaseApprovedAmount: z.number().min(0, "Nominal pencairan disetujui tidak boleh negatif").optional().nullable(),
+  releaseApprovedAt: optionalCalendarDateSchema('tanggal persetujuan pencairan'),
+  releaseDocNo: z.string().trim().max(150).optional().nullable(),
 });
+
+const WASTE_UNIT_ENUM = z.enum(["kg", "m3", "drum", "liter"]);
 
 export const WasteInSchema = z.object({
   id: z.string().min(1, "ID wajib diisi"),
   dateIn: calendarDateSchema('tanggal masuk'),
+  generatedDate: optionalCalendarDateSchema('tanggal limbah dihasilkan'),
   wasteType: z.string().trim().min(2, "Jenis limbah wajib diisi"),
   source: z.string().trim().min(2, "Sumber asal wajib diisi"),
   weightKg: z.number().finite("Berat harus angka valid").positive("Berat harus lebih dari 0"),
+  unit: WASTE_UNIT_ENUM.optional(),
   characteristic: z.enum(["Flammable", "Toxic", "Corrosive", "Reactive", "Infectious"]),
   code: z.string().trim().min(1, "Kode limbah wajib diisi"),
   tpsLocation: z.string().trim().min(2, "Lokasi TPS wajib diisi"),
@@ -311,6 +333,7 @@ export const WasteOutSchema = z.object({
   dateOut: calendarDateSchema('tanggal keluar'),
   wasteType: z.string().trim().min(2, "Jenis limbah wajib diisi"),
   weightKg: z.number().finite("Berat harus angka valid").positive("Berat harus lebih dari 0"),
+  unit: WASTE_UNIT_ENUM.optional(),
   destination: z.string().trim().min(2, "Tujuan pembuangan wajib diisi"),
   transporter: z.string().trim().min(2, "Pihak transporter wajib diisi"),
   manifestNo: z.string().trim().min(1, "Nomor manifest wajib diisi"),
@@ -774,6 +797,11 @@ export const GhgEmissionFactorSchema = z.object({
   factorName: z.string().trim().min(2, "Nama faktor emisi wajib diisi").max(150),
   unit: z.string().trim().min(1, "Satuan aktivitas wajib diisi").max(30),
   factorKgCo2ePerUnit: z.number().finite().min(0, "Nilai faktor emisi tidak boleh negatif"),
+  co2KgPerUnit: z.number().finite().min(0).optional().nullable(),
+  ch4KgPerUnit: z.number().finite().min(0).optional().nullable(),
+  n2oKgPerUnit: z.number().finite().min(0).optional().nullable(),
+  gwpSet: z.enum(['IPCC_AR5', 'IPCC_AR6', 'CUSTOM']).optional().nullable(),
+  factorSource: z.string().trim().max(250).optional().nullable(),
   gasScope: z.enum(['Scope 1 (Emisi Langsung)', 'Scope 2 (Energi Tidak Langsung)', 'Scope 3 / Lahan']),
   referenceSource: z.string().trim().min(3, "Sumber referensi faktor emisi wajib diisi").max(250),
   effectiveYear: z.number().int().min(2000).max(2100),
@@ -811,15 +839,135 @@ export const GhgActivitySchema = z.object({
   unitSnapshot: z.string().trim().max(30).optional().nullable(),
   effectiveYearSnapshot: z.number().int().optional().nullable(),
   gwpSnapshot: z.string().trim().max(120).optional().nullable(),
+  gwpSetSnapshot: z.record(z.string(), z.any()).optional().nullable(),
   verificationStatusSnapshot: z.enum(['Terverifikasi', 'PERLU VERIFIKASI']).optional().nullable(),
   calculationStatus: z.enum(['TERHITUNG', 'BELUM TERHITUNG', 'PERLU VERIFIKASI']).optional(),
   calculationNote: z.string().trim().max(500).optional().nullable(),
   emissionsTco2e: z.number().finite().min(0, "Emisi tCO2e tidak boleh negatif").nullable(),
+  co2Kg: z.number().finite().min(0).optional().nullable(),
+  ch4Kg: z.number().finite().min(0).optional().nullable(),
+  n2oKg: z.number().finite().min(0).optional().nullable(),
+  co2eFromCo2T: z.number().finite().min(0).optional().nullable(),
+  co2eFromCh4T: z.number().finite().min(0).optional().nullable(),
+  co2eFromN2oT: z.number().finite().min(0).optional().nullable(),
   correctionReason: z.string().trim().max(500).optional().nullable(),
   officer: z.string().trim().min(2, "Nama petugas wajib diisi").max(100),
   notes: z.string().max(1000).optional().nullable(),
   createdAt: z.any().optional(),
   createdBy: z.string().optional(),
+  updatedAt: z.any().optional(),
+  updatedBy: z.string().optional(),
+});
+
+// ============================================================================
+// ZOD SCHEMAS TAHAP 4A (D-03, D-04, D-05, D-06)
+// ============================================================================
+
+export const WasteStorageRuleSchema = z.object({
+  id: z.string().min(1, "ID wajib diisi"),
+  wasteCode: z.string().trim().min(1, "Kode limbah wajib diisi").max(40),
+  wasteName: z.string().trim().min(2, "Nama limbah wajib diisi").max(150),
+  category: z.enum(['Kategori 1', 'Kategori 2']),
+  sourceType: z.enum(['Sumber tidak spesifik', 'Sumber spesifik umum', 'Sumber spesifik khusus']),
+  generationBand: z.enum(['>= 50 kg/hari', '< 50 kg/hari']),
+  maxStorageDays: z.number().int().positive("Masa simpan harus > 0 hari").max(730).nullable(),
+  legalBasis: z.string().trim().min(3, "Dasar regulasi wajib diisi").max(300),
+  rintekNo: z.string().trim().max(150).optional().nullable(),
+  effectiveFrom: optionalCalendarDateSchema('tanggal mulai berlaku'),
+  verificationStatus: z.enum(['Terverifikasi', 'Perlu verifikasi']),
+  notes: z.string().max(1000).optional().nullable(),
+  createdAt: z.any().optional(),
+  createdBy: z.string().optional(),
+  updatedAt: z.any().optional(),
+  updatedBy: z.string().optional(),
+});
+
+export const TpsLocationSchema = z.object({
+  id: z.string().min(1, "ID wajib diisi"),
+  name: z.string().trim().min(2, "Nama TPS wajib diisi").max(150),
+  rintekNo: z.string().trim().max(150).optional().nullable(),
+  capacity: z.number().finite().positive("Kapasitas harus > 0").nullable(),
+  unit: WASTE_UNIT_ENUM,
+  verificationStatus: z.enum(['Terverifikasi', 'Perlu verifikasi']),
+  notes: z.string().max(1000).optional().nullable(),
+  createdAt: z.any().optional(),
+  createdBy: z.string().optional(),
+  updatedAt: z.any().optional(),
+  updatedBy: z.string().optional(),
+});
+
+export const GuaranteeObligationSchema = z.object({
+  id: z.string().min(1, "ID wajib diisi"),
+  year: z.number().int().min(2000).max(2100),
+  category: z.enum(['Jaminan Reklamasi', 'Jaminan Pascatambang']),
+  requiredAmount: z.number().finite().min(0, "Nilai kewajiban tidak boleh negatif"),
+  decreeNo: z.string().trim().min(1, "Nomor SK penetapan wajib diisi").max(150),
+  decreeDate: optionalCalendarDateSchema('tanggal SK'),
+  verificationStatus: z.enum(['Terverifikasi', 'Perlu verifikasi']),
+  notes: z.string().max(1000).optional().nullable(),
+  createdAt: z.any().optional(),
+  createdBy: z.string().optional(),
+  updatedAt: z.any().optional(),
+  updatedBy: z.string().optional(),
+});
+
+export const ReclamationCriteriaMasterSchema = z.object({
+  id: z.string().optional(),
+  regulationBasis: z.string().trim().min(3).max(300),
+  criteria: z.array(z.object({
+    id: z.string().min(1),
+    category: z.string().trim().min(1, "Kategori kriteria wajib diisi").max(150),
+    indicator: z.string().trim().min(1, "Indikator wajib diisi").max(300),
+    weightPct: z.number().finite().min(0).max(100).nullable(),
+    measurementMethod: z.string().trim().max(300).optional(),
+    legalBasis: z.string().trim().max(300).optional(),
+    verificationStatus: z.enum(['Terverifikasi', 'Perlu verifikasi']),
+    notes: z.string().max(500).optional(),
+  })),
+  updatedAt: z.any().optional(),
+  updatedBy: z.string().optional(),
+});
+
+export const ReclamationAssessmentSchema = z.object({
+  id: z.string().min(1, "ID wajib diisi"),
+  planId: z.string().trim().max(120).optional().nullable(),
+  blockName: z.string().trim().min(2, "Nama blok reklamasi wajib diisi").max(150),
+  assessmentDate: calendarDateSchema('tanggal penilaian'),
+  assessor: z.string().trim().min(2, "Nama penilai wajib diisi").max(100),
+  areaHa: z.number().finite().positive("Luas area harus > 0 Ha"),
+  plantedCount: z.number().int().min(0, "Jumlah tanam tidak boleh negatif"),
+  aliveCount: z.number().int().min(0, "Jumlah hidup tidak boleh negatif"),
+  survivalPct: z.number().finite().min(0).max(100).nullable(),
+  densityPerHa: z.number().finite().min(0).nullable(),
+  criteriaScores: z.array(z.object({
+    criterionId: z.string().min(1),
+    label: z.string().min(1),
+    scorePct: z.number().finite().min(0).max(100).nullable(),
+    weightPct: z.number().finite().min(0).max(100).nullable(),
+    notes: z.string().max(500).optional(),
+  })),
+  totalWeightedScore: z.number().finite().min(0).max(100).nullable(),
+  evaluationStatus: z.enum(['DINILAI', 'BELUM DIEVALUASI']),
+  status: z.enum(['Draft', 'Final']).optional(),
+  evidenceUrl: optionalHttpUrlSchema('URL lampiran bukti').optional().nullable(),
+  notes: z.string().max(1000).optional().nullable(),
+  createdAt: z.any().optional(),
+  createdBy: z.string().optional(),
+  updatedAt: z.any().optional(),
+  updatedBy: z.string().optional(),
+});
+
+export const GhgGwpSetsMasterSchema = z.object({
+  id: z.string().optional(),
+  sets: z.array(z.object({
+    id: z.enum(['IPCC_AR5', 'IPCC_AR6', 'CUSTOM']),
+    label: z.string().trim().min(1).max(120),
+    co2Gwp: z.number().finite().min(0).nullable(),
+    ch4Gwp: z.number().finite().min(0).nullable(),
+    n2oGwp: z.number().finite().min(0).nullable(),
+    referenceSource: z.string().trim().max(300),
+    verificationStatus: z.enum(['Terverifikasi', 'Perlu verifikasi']),
+  })),
   updatedAt: z.any().optional(),
   updatedBy: z.string().optional(),
 });
@@ -850,7 +998,7 @@ export function validateBackupDocument(
   }
 
   const candidate = { ...rawDoc, id: rawDoc.id || docId };
-  let schema: z.ZodTypeAny | null = null;
+  let schema: z.ZodTypeAny;
 
   switch (collectionKey) {
     case 'wastewater':
@@ -958,11 +1106,27 @@ export function validateBackupDocument(
     case 'standards':
       schema = EnvironmentalStandardSchema;
       break;
+    case 'waste_storage_rules':
+      schema = WasteStorageRuleSchema;
+      break;
+    case 'tps_locations':
+      schema = TpsLocationSchema;
+      break;
+    case 'guarantee_obligations':
+      schema = GuaranteeObligationSchema;
+      break;
+    case 'reclamation_assessments':
+      schema = ReclamationAssessmentSchema;
+      break;
     case 'app_meta':
       if (docId === 'env_thresholds') {
         schema = InternalThresholdsSchema;
       } else if (docId === 'proper_criteria') {
         schema = ProperCriteriaMasterSchema;
+      } else if (docId === 'reclamation_criteria') {
+        schema = ReclamationCriteriaMasterSchema;
+      } else if (docId === 'gwp_sets') {
+        schema = GhgGwpSetsMasterSchema;
       } else {
         schema = z.object({}).passthrough();
       }

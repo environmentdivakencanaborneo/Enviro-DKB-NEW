@@ -7,7 +7,9 @@ import React, { useState, useRef } from 'react';
 import { Camera, Image as ImageIcon, Trash2, RefreshCw, AlertCircle, CheckCircle2 } from 'lucide-react';
 
 export interface CompressedPhotoData {
-  dataUrl: string;
+  dataUrl?: string;
+  downloadUrl?: string;
+  blob?: Blob;
   mimeType: 'image/jpeg';
   width: number;
   height: number;
@@ -23,6 +25,19 @@ interface PhotoUploaderProps {
 const MAX_DIMENSION = 1280;
 const MAX_DATA_URL_LENGTH = 350000; // <= 350.000 characters
 const QUALITY_STEPS = [0.72, 0.65, 0.55, 0.45, 0.35, 0.25, 0.18];
+
+function canvasToJpegBlob(canvas: HTMLCanvasElement, quality: number): Promise<Blob> {
+  return new Promise((resolve, reject) => {
+    canvas.toBlob(
+      (b) => {
+        if (b) resolve(b);
+        else reject(new Error('Gagal menghasilkan berkas biner JPEG.'));
+      },
+      'image/jpeg',
+      quality
+    );
+  });
+}
 
 export async function compressSamplingImage(file: File): Promise<CompressedPhotoData> {
   if (!file.type.startsWith('image/')) {
@@ -63,7 +78,9 @@ export async function compressSamplingImage(file: File): Promise<CompressedPhoto
 
   // 3. Stepwise JPEG quality reduction
   let dataUrl = '';
+  let selectedQuality = QUALITY_STEPS[QUALITY_STEPS.length - 1];
   for (const q of QUALITY_STEPS) {
+    selectedQuality = q;
     dataUrl = canvas.toDataURL('image/jpeg', q);
     if (dataUrl.length <= MAX_DATA_URL_LENGTH) {
       break;
@@ -77,10 +94,18 @@ export async function compressSamplingImage(file: File): Promise<CompressedPhoto
     );
   }
 
-  const approxBytes = Math.round((dataUrl.length * 3) / 4);
+  let blob: Blob | undefined;
+  try {
+    blob = await canvasToJpegBlob(canvas, selectedQuality);
+  } catch {
+    blob = undefined;
+  }
+
+  const approxBytes = blob ? blob.size : Math.round((dataUrl.length * 3) / 4);
 
   return {
     dataUrl,
+    blob,
     mimeType: 'image/jpeg',
     width,
     height,
@@ -122,6 +147,11 @@ export default function PhotoUploader({
     onPhotoSelected(null);
   };
 
+  const previewSrc = currentPhoto?.downloadUrl || currentPhoto?.dataUrl || '';
+  const sizeKb = currentPhoto
+    ? Math.max(1, Math.round((currentPhoto.sizeBytes || previewSrc.length) / 1024))
+    : 0;
+
   return (
     <div className="space-y-2">
       <input
@@ -145,16 +175,16 @@ export default function PhotoUploader({
         </div>
       )}
 
-      {currentPhoto ? (
+      {currentPhoto && previewSrc ? (
         <div className="relative rounded-2xl border border-border-neon bg-bg-2/70 p-3 overflow-hidden">
           <div className="flex flex-col sm:flex-row items-center gap-4">
             <div className="relative w-full sm:w-40 h-32 rounded-xl overflow-hidden bg-bg-0 border border-border-subtle shrink-0 flex items-center justify-center">
               <img
-                src={currentPhoto.dataUrl}
+                src={previewSrc}
                 alt="Foto Sampling Air Limbah"
                 className="w-full h-full object-cover"
               />
-              <span className="absolute bottom-1 right-1 bg-bg-0/80 backdrop-blur-sm border border-border-subtle text-[9px] font-mono tabular-nums text-text-hi px-1.5 py-0.5 rounded">
+              <span className="absolute bottom-1 right-1 bg-bg-0/80 backdrop-blur-sm border border-border-subtle text-[10.5px] font-mono tabular-nums text-text-hi px-1.5 py-0.5 rounded">
                 {currentPhoto.width}×{currentPhoto.height}
               </span>
             </div>
@@ -165,10 +195,10 @@ export default function PhotoUploader({
                 <span>Foto Sampling Siap Disimpan</span>
               </div>
               <p className="text-[11px] text-text-mid">
-                Format: <strong className="font-mono text-text-hi">JPEG (EXIF Corrected)</strong>
+                Format: <strong className="font-mono text-text-hi">JPEG (EXIF Corrected{currentPhoto.blob ? ' · Cloud Storage' : ''})</strong>
               </p>
               <p className="text-[11px] text-text-mid">
-                Ukuran URL: <strong className="font-mono tabular-nums text-text-hi">{Math.round(currentPhoto.dataUrl.length / 1024)} KB</strong> (Batas maks 350 KB)
+                Ukuran Berkas: <strong className="font-mono tabular-nums text-text-hi">{sizeKb} KB</strong> (Batas kompresi maks 350 KB)
               </p>
               <div className="flex items-center gap-2 pt-2">
                 <button
@@ -211,7 +241,7 @@ export default function PhotoUploader({
                 Mengompresi foto & koreksi orientasi EXIF...
               </span>
               <span className="text-[10px] text-text-low">
-                Maksimal resolusi 1280px, batas &le; 350.000 karakter
+                Maksimal resolusi 1280px, diunggah terpisah ke Cloud Storage
               </span>
             </div>
           ) : (

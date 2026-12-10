@@ -54,20 +54,14 @@ import {
   Printer, 
   ArrowLeft, 
   Compass, 
-  CalendarDays, 
   TrendingUp, 
   Info,
   Award,
   AlertTriangle,
-  TrendingDown,
-  Sparkles,
   ShieldAlert,
-  Layers,
   Activity,
   CheckCircle,
-  HelpCircle,
   Shield,
-  Zap,
   Leaf,
   FileSpreadsheet
 } from 'lucide-react';
@@ -184,7 +178,6 @@ export default function ReportsView({
   };
 
   // Calculated stats - Air Limbah (tanpa nilai karangan / fallback nol)
-  const hasWaterData = activeWater.length > 0;
   const phStats = calcNumericStat(activeWater.map(x => x.ph), 1, 2);
   const tssStats = calcNumericStat(activeWater.map(x => x.tss), 0, 1);
   const feStats = calcNumericStat(activeWater.map(x => x.fe), 2, 2);
@@ -213,7 +206,6 @@ export default function ReportsView({
     evaluatedWaterCount > 0 ? Math.round((totalPassedWaterSamples / evaluatedWaterCount) * 100) : null;
 
   // Calculated stats - Air Permukaan (tanpa fallback nol & tidak menganggap Incomplete/Unevaluated sebagai Aman)
-  const hasSurfaceData = activeSurfaceWater.length > 0;
   const totalExceededSurfaceWaterSamples = activeSurfaceWater.filter(
     x => x.status === 'Exceeded' || x.evaluationStatus === 'TIDAK MEMENUHI'
   ).length;
@@ -1172,8 +1164,9 @@ export default function ReportsView({
                     const outQty = (nurseryStockOut || []).filter(n => n.namaBibit === type || n.species === type).reduce((sum, n) => sum + (n.jumlahKeluar || 0), 0);
                     const count = Math.max(0, inQty - outQty);
                     return (
-                      <span key={i} className="text-[10.5px] bg-white px-3 py-1 rounded-lg border border-slate-200 text-slate-600 font-sans font-medium">
-                        🌳 {type} ({count.toLocaleString('id-ID')} pcs)
+                      <span key={i} className="inline-flex items-center gap-1.5 text-[10.5px] bg-white px-3 py-1 rounded-lg border border-slate-200 text-slate-600 font-sans font-medium">
+                        <Leaf className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                        <span>{type} ({count.toLocaleString('id-ID')} pcs)</span>
                       </span>
                     );
                   })}
@@ -1432,7 +1425,7 @@ export default function ReportsView({
                       Jaminan keuangan ini berfungsi sebagai pemenuhan kewajiban penempatan dana jaminan reklamasi dan pascatambang. {renewalGuaranteesCount > 0 ? (
                         <span className="text-amber-500 font-semibold block">Terdapat {renewalGuaranteesCount} dokumen jaminan mendekati jatuh tempo atau berstatus butuh pembaruan yang perlu dikoordinasikan proses perpanjangannya untuk menjaga kepatuhan administrasi.</span>
                       ) : (
-                        <span className="text-emerald-600 font-semibold block">Seluruh dokumen jaminan saat ini berstatus aktif ({activeGuaranteesCount} dokumen) dengan {guaranteeMetrics.expiringCount > 0 ? `${guaranteeMetrics.expiringCount} dokumen mendekati jatuh tempo dalam 90 hari` : 'masa berlaku yang terpantau aman'}. Monitoring masa berlaku dilakukan secara berkala.</span>
+                        <span className="text-emerald-600 font-semibold block">Seluruh dokumen jaminan berstatus aktif tercatat ({activeGuaranteesCount} dokumen) dengan {guaranteeMetrics.overdueCount > 0 ? `${guaranteeMetrics.overdueCount} dokumen melewati jatuh tempo dan ` : ''}{guaranteeMetrics.expiringCount > 0 ? `${guaranteeMetrics.expiringCount} dokumen mendekati jatuh tempo dalam 90 hari` : (guaranteeMetrics.overdueCount > 0 ? 'sisanya terpantau aman' : 'masa berlaku yang terpantau aman')}. Monitoring masa berlaku dilakukan secara berkala.</span>
                       )}
                     </p>
                   </div>

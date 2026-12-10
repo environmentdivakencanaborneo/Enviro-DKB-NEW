@@ -66,6 +66,7 @@ export default function ExecutiveDashboardView({
       openIncidents: openIncidents.length,
       totalGuaranteeValue: gMetrics.totalActiveValue,
       expiringGuarantees: gMetrics.expiringCount,
+      overdueGuarantees: gMetrics.overdueCount,
     };
   }, [capa, compliance, documents, guarantees, incidents]);
 
@@ -206,8 +207,8 @@ export default function ExecutiveDashboardView({
             </div>
             <div className="mt-5 pt-4 border-t border-border-subtle flex justify-between items-center text-[12px]">
               <StatusBadge
-                status={metrics.expiringGuarantees > 0 ? 'Mendekati' : 'Memenuhi'}
-                label={`${metrics.expiringGuarantees} Jatuh Tempo (H-90)`}
+                status={metrics.overdueGuarantees > 0 ? 'Tidak Memenuhi' : metrics.expiringGuarantees > 0 ? 'Mendekati' : 'Memenuhi'}
+                label={metrics.overdueGuarantees > 0 ? `${metrics.overdueGuarantees} Lewat Tempo · ${metrics.expiringGuarantees} H-90` : `${metrics.expiringGuarantees} Jatuh Tempo (H-90)`}
               />
             </div>
           </div>
@@ -300,7 +301,7 @@ export default function ExecutiveDashboardView({
                       <p className="text-sm font-semibold text-text-hi line-clamp-1 leading-normal">{c.title}</p>
                     </div>
                     <div className="text-right shrink-0">
-                      <p className="text-[9px] text-text-low font-mono font-bold uppercase tracking-wider">PIC</p>
+                      <p className="text-[10.5px] text-text-low font-mono font-bold uppercase tracking-wider">PIC</p>
                       <p className="text-xs font-semibold text-text-hi mt-0.5">{c.pic}</p>
                     </div>
                   </div>

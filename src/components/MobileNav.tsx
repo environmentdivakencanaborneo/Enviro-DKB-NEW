@@ -6,7 +6,7 @@
 import { useState } from 'react';
 import { Menu, X, LogOut, Search } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { GoogleSyncConfig } from '../types';
+import { GoogleSyncConfig, PermissionMatrixMap } from '../types';
 import DivaLogo from './DivaLogo';
 import { APP_MENU_GROUPS, APP_TABS, MOBILE_PRIMARY_TABS } from '../data/navigation';
 import { useAuth } from '../services/authService';
@@ -21,6 +21,7 @@ interface MobileNavProps {
   setUserModalOpen: (open: boolean) => void;
   onLogout?: () => void;
   onOpenSearch?: () => void;
+  permissionMatrix?: PermissionMatrixMap | null;
 }
 
 export default function MobileNav({
@@ -32,16 +33,17 @@ export default function MobileNav({
   setUserModalOpen,
   onLogout,
   onOpenSearch,
+  permissionMatrix,
 }: MobileNavProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const { profile } = useAuth();
 
   const primaryTabs = APP_TABS.filter(
-    (t) => MOBILE_PRIMARY_TABS.includes(t.id) && canAccessModule(profile, t.id)
+    (t) => MOBILE_PRIMARY_TABS.includes(t.id) && canAccessModule(profile, t.id, permissionMatrix)
   );
   const groupedDrawerTabs = APP_MENU_GROUPS.map((g) => ({
     ...g,
-    items: g.items.filter((item) => canAccessModule(profile, item.id)),
+    items: g.items.filter((item) => canAccessModule(profile, item.id, permissionMatrix)),
   })).filter((g) => g.items.length > 0);
 
   const handleTabClick = (id: string) => {
@@ -79,13 +81,15 @@ export default function MobileNav({
         {/* More Menu Toggle Button */}
         <motion.button
           whileTap={{ scale: 0.95 }}
+          type="button"
           onClick={() => setMenuOpen(true)}
+          aria-label="Buka menu navigasi lainnya"
           className={`min-h-[44px] min-w-[44px] flex flex-col items-center justify-center gap-1 py-1 px-3 rounded-xl transition-all cursor-pointer ${
             menuOpen ? 'text-neon-cyan font-bold' : 'text-text-mid hover:text-text-hi'
           }`}
         >
           <Menu size={20} />
-          <span className="text-[10px] tracking-wide font-medium">Menu</span>
+          <span className="text-[10.5px] tracking-wide font-medium">Menu</span>
         </motion.button>
       </div>
 
@@ -217,12 +221,13 @@ export default function MobileNav({
 
                 {/* Profile info */}
                 <div className="pt-4 border-t border-border-subtle flex items-center justify-between gap-2">
-                  <div
+                  <button
+                    type="button"
                     onClick={() => {
                       setMenuOpen(false);
                       setUserModalOpen(true);
                     }}
-                    className="flex items-center gap-3 overflow-hidden cursor-pointer group min-h-[44px]"
+                    className="flex items-center gap-3 overflow-hidden cursor-pointer group min-h-[44px] text-left flex-1"
                   >
                     <div className="h-9 w-9 rounded-full bg-neon-cyan/15 flex items-center justify-center text-[13px] font-bold text-neon-cyan border border-neon-cyan/35 shrink-0 font-mono">
                       {user?.name?.slice(0, 2).toUpperCase() || 'US'}
@@ -231,11 +236,11 @@ export default function MobileNav({
                       <p className="text-sm font-bold text-text-hi truncate">
                         {user?.name || 'Administrator'}
                       </p>
-                      <p className="text-[10px] text-text-mid font-mono truncate">
+                      <p className="text-[10.5px] text-text-mid font-mono truncate">
                         {user?.company || 'PT Diva Kencana Borneo'}
                       </p>
                     </div>
-                  </div>
+                  </button>
 
                   {onLogout && (
                     <motion.button

@@ -376,8 +376,8 @@ export async function decryptAndVerifyBackup(
   const obj = rawEnvelope as Record<string, any>;
 
   let payload: BackupPlaintextPayload;
-  let checksumValid = false;
-  let encrypted = false;
+  let checksumValid: boolean;
+  let encrypted: boolean;
 
   if (obj.format === 'DEM_ENCRYPTED_BACKUP_V1') {
     if (!passphrase || passphrase.length === 0) {
@@ -397,7 +397,7 @@ export async function decryptAndVerifyBackup(
     const iv = fromBase64(obj.ivB64);
     const cipherBytes = fromBase64(obj.ciphertextB64);
 
-    let plaintextJson = '';
+    let plaintextJson: string;
     try {
       const aesKey = await deriveAesGcmKey(passphrase, salt, ['decrypt']);
       const plainBuf = await crypto.subtle.decrypt(
@@ -701,7 +701,7 @@ export const backupService = {
     const payload = await collectInventorySnapshot(adapter, { includePhotos });
     const envelope = await encryptBackupPayload(payload, passphrase);
     const serialized = JSON.stringify(envelope, null, 2);
-    const safeName = (customFileName || '').trim().replace(/[^a-zA-Z0-9_\-]/g, '');
+    const safeName = (customFileName || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
     const fileName = safeName
       ? `${safeName}.dembackup.json`
       : `DEM-Encrypted-${payload.backupDate.replace(/[:.]/g, '-')}.dembackup.json`;

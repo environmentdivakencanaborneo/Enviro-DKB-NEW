@@ -43,6 +43,9 @@ interface AirEmissionViewProps {
   canEdit: boolean;
   canDelete: boolean;
   onUnauthorizedAction: (action: string) => void;
+  hasMoreOlder?: boolean;
+  isLoadingOlder?: boolean;
+  onLoadOlder?: () => void;
 }
 
 export default function AirEmissionView({
@@ -51,6 +54,9 @@ export default function AirEmissionView({
   canEdit,
   canDelete,
   onUnauthorizedAction,
+  hasMoreOlder = true,
+  isLoadingOlder = false,
+  onLoadOlder,
 }: AirEmissionViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('ALL');
@@ -454,6 +460,21 @@ export default function AirEmissionView({
             </table>
           )}
         </div>
+        {onLoadOlder && hasMoreOlder && (
+          <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex flex-wrap items-center justify-between gap-3">
+            <span className="text-[11px] text-text-low">
+              Tampilan awal memuat 12 bulan terakhir. Muat data historis sebelum periode tersebut jika diperlukan.
+            </span>
+            <button
+              type="button"
+              disabled={isLoadingOlder}
+              onClick={onLoadOlder}
+              className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
+            >
+              {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Modal */}

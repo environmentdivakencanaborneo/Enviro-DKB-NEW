@@ -47,19 +47,14 @@ import {
   AlertTriangle, 
   CheckCircle2, 
   X, 
-  Clock, 
   Calendar, 
   MapPin, 
   ShieldAlert, 
-  Layers, 
   Send,
   Ban,
-  Download,
-  CheckCheck,
   ShieldCheck,
   FileSpreadsheet,
-  AlertCircle,
-  Sparkles
+  AlertCircle
 } from 'lucide-react';
 import { parseStrictNumber } from '../../utils/waterQualityEval';
 import StatusBadge from '../StatusBadge';
@@ -261,7 +256,7 @@ export default function EvidenceHub({
       standards,
       thresholds: internalThresholds,
     });
-  }, [wastewater, selectedLocationCode, yearNum, monthNum, standards, internalThresholds]);
+  }, [wastewater, selectedMonth, selectedLocationCode, yearNum, monthNum, standards, internalThresholds]);
 
   // Monthly published report from Firestore
   const monthlyReport = useMemo(() => {
@@ -885,8 +880,6 @@ export default function EvidenceHub({
                 <tbody>
                   {calendarDays.map((item) => {
                     const hasData = Boolean(item.record);
-                    const isPassed = item.overall === 'MEMENUHI';
-                    const isFailed = item.overall === 'TIDAK MEMENUHI';
 
                     return (
                       <tr

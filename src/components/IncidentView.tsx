@@ -4,6 +4,7 @@ import { IncidentData } from '../types';
 import { incidentService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
+import { triggerToast } from '../utils/errorHandler';
 import { 
   Flame, Search, Download, 
   Trash2, Edit, AlertTriangle, X,
@@ -82,7 +83,7 @@ export default function IncidentView({
       setFormOpen(false);
       setEditingId(null);
     } catch (error: any) {
-      alert("Gagal menyimpan data: " + error.message);
+      triggerToast('Gagal menyimpan data: ' + (error?.message || 'Error'), 'error');
     }
   };
 
@@ -92,7 +93,7 @@ export default function IncidentView({
       await incidentService.delete(id);
       setDeleteConfirm(null);
     } catch (e: any) {
-      alert("Gagal menghapus: " + e.message);
+      triggerToast('Gagal menghapus: ' + (e?.message || 'Error'), 'error');
     }
   };
 

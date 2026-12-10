@@ -319,9 +319,9 @@ export default function DailyEvidenceDocument({
           <div className="p-3 flex flex-col sm:flex-row items-stretch gap-4">
             {/* Foto di kiri ~60% lebar, maks tinggi 62mm */}
             <div className="w-full sm:w-[60%] h-36 sm:h-40 rounded border border-slate-300 bg-slate-100 overflow-hidden flex items-center justify-center relative shrink-0">
-              {activePhoto?.dataUrl ? (
+              {(activePhoto?.downloadUrl || activePhoto?.dataUrl) ? (
                 <img
-                  src={activePhoto.dataUrl}
+                  src={activePhoto.downloadUrl || activePhoto.dataUrl}
                   alt="Evidence Visual Pengambilan Sampel"
                   className="w-full h-full object-cover"
                 />

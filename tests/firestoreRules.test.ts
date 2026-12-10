@@ -170,7 +170,11 @@ describe('Keamanan Firestore Rules Revisi 08 — Invarian Statis & Aturan Akses'
     assert.ok(flagsFn.includes('function isRoleClaimsEnabled()'));
 
     const appMetaBlock = extractBlock('match /app_meta/{metaId}', '// --- COLLECTION: standards');
-    assert.ok(appMetaBlock.includes("isStrictAdmin() || (isSuperintendent() && metaId in ['env_thresholds', 'proper_criteria'])"));
+    assert.ok(
+      appMetaBlock.includes(
+        "isStrictAdmin() || (isSuperintendent() && metaId in ['env_thresholds', 'proper_criteria', 'guarantee_types', 'reclamation_criteria', 'gwp_sets'])"
+      )
+    );
   });
 
   it('15 [Tahap 3 K-04]. Saat serverEvaluation aktif, klien dilarang menulis field evaluasi server dan diperbolehkan mengirim sampel tanpa status', () => {
@@ -198,7 +202,7 @@ describe('Keamanan Firestore Rules Revisi 08 — Invarian Statis & Aturan Akses'
     const evidenceBlock = extractBlock('match /evidence_reports/{id}', '// Counters');
     assert.ok(evidenceBlock.includes('allow create: if !isServerEvidenceEnabled()'));
     assert.ok(evidenceBlock.includes('allow update: if !isServerEvidenceEnabled()'));
-    assert.ok(evidenceBlock.includes('allow delete: if !isServerEvidenceEnabled()'));
+    assert.ok(evidenceBlock.includes('allow delete: if false;'));
 
     const countersBlock = extractBlock('match /counters/{id}', '// User Signatures');
     assert.ok(countersBlock.includes('allow create: if !isServerEvidenceEnabled()'));
@@ -207,5 +211,62 @@ describe('Keamanan Firestore Rules Revisi 08 — Invarian Statis & Aturan Akses'
     const verifyBlock = extractBlock('match /evidence_verify/{token}', '// Environmental Monitoring Collections');
     assert.ok(verifyBlock.includes('allow create: if !isServerEvidenceEnabled()'));
     assert.ok(verifyBlock.includes('allow update: if !isServerEvidenceEnabled()'));
+  });
+
+  it('17 [Tahap 4A & 4B Revisi 09]. Aturan waste_storage_rules, tps_locations, guarantee_obligations, reclamation_assessments, wastewater_photos Storage & storage.rules', () => {
+    assert.ok(/Revisi\s*:\s*09/.test(rulesContent), 'Label Revisi 09 harus tercantum di firestore.rules');
+
+    const wsrBlock = extractBlock('match /waste_storage_rules/{docId}', '// [D-03] Master Lokasi');
+    assert.ok(wsrBlock.includes('allow create, update: if isActiveMember() && isSuperintendent() && vWasteStorageRule(docId);'));
+    assert.ok(wsrBlock.includes('allow delete: if isActiveMember() && isSuperintendent();'));
+
+    const tpsBlock = extractBlock('match /tps_locations/{docId}', '// [D-04] Kewajiban Jaminan');
+    assert.ok(tpsBlock.includes('allow create, update: if isActiveMember() && isSuperintendent() && vTpsLocation(docId);'));
+    assert.ok(tpsBlock.includes('allow delete: if isActiveMember() && isSuperintendent();'));
+
+    const oblBlock = extractBlock('match /guarantee_obligations/{docId}', '// [D-05] Penilaian Keberhasilan');
+    assert.ok(oblBlock.includes('allow read: if isActiveMember() && (isSuperintendent() || isAuditorRole());'));
+    assert.ok(oblBlock.includes('allow create, update: if isActiveMember() && isSuperintendent() && vGuaranteeObligation(docId);'));
+
+    const assessBlock = extractBlock('match /reclamation_assessments/{docId}');
+    assert.ok(assessBlock.includes('allow create, update: if isActiveMember() && isOperator() && vReclamationAssessment(docId);'));
+    assert.ok(assessBlock.includes('allow delete: if isActiveMember() && isSuperintendent();'));
+
+    const vAssessFn = extractBlock('function vReclamationAssessment(docId)', 'function vCost(docId)');
+    assert.ok(vAssessFn.includes("d.status in ['Draft', 'Final']"));
+    assert.ok(vAssessFn.includes("isOptText(d.get('evidenceUrl', null), 1500)"));
+
+    const photoBlock = extractBlock('match /wastewater_photos/{id}', '// Evidence Reports');
+    assert.ok(photoBlock.includes('storagePath'));
+    assert.ok(photoBlock.includes('downloadUrl'));
+    assert.ok(photoBlock.includes('sha256'));
+
+    const vGhgFactorBlock = extractBlock('function vGhgFactor(docId)', 'function vGhgActivity(docId)');
+    assert.ok(vGhgFactorBlock.includes('co2KgPerUnit'));
+    assert.ok(vGhgFactorBlock.includes('gwpSet'));
+
+    const vGhgActBlock = extractBlock('function vGhgActivity(docId)', 'function vWasteStorageRule(docId)');
+    assert.ok(vGhgActBlock.includes('gwpSetSnapshot'));
+    assert.ok(vGhgActBlock.includes('co2eFromCo2T'));
+
+    const storageRulesPath = path.resolve(process.cwd(), 'storage.rules');
+    assert.ok(fs.existsSync(storageRulesPath), 'storage.rules harus ada');
+    const storageContent = fs.readFileSync(storageRulesPath, 'utf-8');
+    assert.ok(storageContent.includes('match /wastewater_photos/{fileName}'));
+    assert.ok(storageContent.includes('isActiveMember()'));
+    assert.ok(storageContent.includes('isOperatorPlus()'));
+    assert.ok(storageContent.includes("contentType == 'image/jpeg'"));
+  });
+
+  it('18 [P0 Security Hardening]. Users whitelist + blokir level, audit_logs anti-spoof actorRole, dan approvedAt == request.time', () => {
+    const usersBlock = extractBlock('match /users/{userId}', '// --- COLLECTION: roles');
+    assert.ok(usersBlock.includes("!('level' in request.resource.data)"));
+    assert.ok(usersBlock.includes("request.resource.data.keys().hasOnly(["));
+    assert.ok(usersBlock.includes("'level'"));
+    assert.ok(usersBlock.includes("request.resource.data.approvedAt == request.time"));
+
+    const auditFn = extractBlock('function vAuditLog()', 'function vNotification(');
+    assert.ok(auditFn.includes('d.actorRole == getUserRole()'));
+    assert.ok(auditFn.includes("isBreakGlassAdmin() && d.actorRole == 'Admin'"));
   });
 });

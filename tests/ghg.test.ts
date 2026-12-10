@@ -3,9 +3,11 @@ import assert from 'node:assert/strict';
 import {
   filterCompatibleGhgFactors,
   calculateGhgActivityEmission,
+  getSafeGhgUnitFactor,
+  summarizeGhgByGas,
   summarizeGhgByScope,
 } from '../src/utils/ghgCalc';
-import type { GhgEmissionFactorData, GhgActivityData } from '../src/types';
+import type { GhgEmissionFactorData, GhgActivityData, GhgGwpSetEntry } from '../src/types';
 
 const SAMPLE_FACTORS: GhgEmissionFactorData[] = [
   {
@@ -200,5 +202,124 @@ describe('Inventarisasi GRK — Kompatibilitas Faktor, Snapshot Historis & Scope
     assert.equal(recap.totalTco2e, 18.78);
     assert.equal(recap.uncalculatedCount, 1);
     assert.equal(recap.needsVerificationCount, 1);
+  });
+
+  it('8 [D-06]. Konversi satuan metrik deterministik (kWh<->MWh, kg<->ton) berjalan aman dan menolak lintas dimensi', () => {
+    assert.equal(getSafeGhgUnitFactor('MWh', 'kWh'), 1000);
+    assert.equal(getSafeGhgUnitFactor('kWh', 'MWh'), 0.001);
+    assert.equal(getSafeGhgUnitFactor('ton', 'kg'), 1000);
+    assert.equal(getSafeGhgUnitFactor('kg', 'ton'), 0.001);
+    assert.equal(getSafeGhgUnitFactor('Liter', 'kg'), null);
+
+    // 2 MWh * 0.92 kg/kWh = 2000 * 0.92 / 1000 = 1.84 tCO2e
+    const out = calculateGhgActivityEmission({
+      quantity: 2,
+      unit: 'MWh',
+      activityCategory: 'Listrik PLN / Non-Tambang',
+      reportingYear: 2026,
+      factor: SAMPLE_FACTORS[2], // kWh
+    });
+    assert.equal(out.emissionsTco2e, 1.84);
+    assert.equal(out.calculationStatus, 'TERHITUNG');
+  });
+
+  it('9 [D-06]. Perhitungan multi-gas (CO2, CH4, N2O) membutuhkan GWP terverifikasi; GWP null menolak angka fiktif & mengembalikan PERLU VERIFIKASI', () => {
+    const multiGasFactor: GhgEmissionFactorData = {
+      id: 'GF-MULTI-1',
+      activityCategory: 'Solar Alat Berat & Hauling',
+      factorName: 'Diesel Multi-Gas Test',
+      unit: 'Liter',
+      factorKgCo2ePerUnit: 0,
+      co2KgPerUnit: 2.5,
+      ch4KgPerUnit: 0.001,
+      n2oKgPerUnit: 0.0001,
+      gwpSet: 'IPCC_AR6',
+      gasScope: 'Scope 1 (Emisi Langsung)',
+      referenceSource: 'IPCC 2006 Vol. 2',
+      effectiveYear: 2025,
+      verificationStatus: 'Terverifikasi',
+    };
+
+    // Seed awal GWP null -> wajib PERLU VERIFIKASI & emissionsTco2e === null
+    const nullGwpSets: GhgGwpSetEntry[] = [
+      {
+        id: 'IPCC_AR6',
+        label: 'IPCC AR6',
+        co2Gwp: 1,
+        ch4Gwp: null,
+        n2oGwp: null,
+        referenceSource: 'Menunggu verifikasi',
+        verificationStatus: 'Perlu verifikasi',
+      },
+    ];
+
+    const blocked = calculateGhgActivityEmission({
+      quantity: 1000,
+      unit: 'Liter',
+      activityCategory: 'Solar Alat Berat & Hauling',
+      reportingYear: 2026,
+      factor: multiGasFactor,
+      gwpSets: nullGwpSets,
+    });
+    assert.equal(blocked.emissionsTco2e, null);
+    assert.equal(blocked.calculationStatus, 'PERLU VERIFIKASI');
+    assert.equal(blocked.co2Kg, 2500);
+    assert.equal(blocked.ch4Kg, 1);
+    assert.equal(blocked.n2oKg, 0.1);
+
+    // GWP diisi & terverifikasi (misal contoh numerik uji: CO2=1, CH4=28, N2O=265)
+    const verifiedGwpSets: GhgGwpSetEntry[] = [
+      {
+        id: 'IPCC_AR6',
+        label: 'IPCC AR6 Verified Test',
+        co2Gwp: 1,
+        ch4Gwp: 28,
+        n2oGwp: 265,
+        referenceSource: 'Tabel Uji Terverifikasi',
+        verificationStatus: 'Terverifikasi',
+      },
+    ];
+
+    const calculated = calculateGhgActivityEmission({
+      quantity: 1000,
+      unit: 'Liter',
+      activityCategory: 'Solar Alat Berat & Hauling',
+      reportingYear: 2026,
+      factor: multiGasFactor,
+      gwpSets: verifiedGwpSets,
+    });
+    // 2500*1/1000 = 2.5; 1*28/1000 = 0.028; 0.1*265/1000 = 0.0265 -> total = 2.5545
+    assert.equal(calculated.calculationStatus, 'TERHITUNG');
+    assert.equal(calculated.co2eFromCo2T, 2.5);
+    assert.equal(calculated.co2eFromCh4T, 0.028);
+    assert.equal(calculated.co2eFromN2oT, 0.0265);
+    assert.equal(calculated.emissionsTco2e, 2.5545);
+
+    const gasRecap = summarizeGhgByGas([
+      {
+        id: 'GA-M1',
+        date: '2026-04-01',
+        reportingYear: 2026,
+        monthPeriod: '2026-04',
+        activityCategory: 'Solar Alat Berat & Hauling',
+        sourceLocation: 'Pit',
+        quantity: 1000,
+        unit: 'Liter',
+        emissionsTco2e: calculated.emissionsTco2e,
+        co2Kg: calculated.co2Kg,
+        ch4Kg: calculated.ch4Kg,
+        n2oKg: calculated.n2oKg,
+        co2eFromCo2T: calculated.co2eFromCo2T,
+        co2eFromCh4T: calculated.co2eFromCh4T,
+        co2eFromN2oT: calculated.co2eFromN2oT,
+        officer: 'Andi',
+      },
+    ]);
+    assert.equal(gasRecap.totalCo2Kg, 2500);
+    assert.equal(gasRecap.totalCh4Kg, 1);
+    assert.equal(gasRecap.totalN2oKg, 0.1);
+    assert.equal(gasRecap.totalCo2T, 2.5);
+    assert.equal(gasRecap.totalCh4Co2eT, 0.028);
+    assert.equal(gasRecap.totalN2oCo2eT, 0.027);
   });
 });

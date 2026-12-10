@@ -3,7 +3,10 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import ExcelJS from 'exceljs';
+async function getExcelJS() {
+  const mod = await import('exceljs');
+  return mod.default;
+}
 import {
   WastewaterData,
   RainfallData,
@@ -523,7 +526,8 @@ export interface ExportPayload {
   ghgActivities?: GhgActivityData[];
 }
 
-export function exportAllDataToXLSX(payload: ExportPayload, companyName?: string): void {
+export async function exportAllDataToXLSX(payload: ExportPayload, companyName?: string): Promise<void> {
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   wb.creator = 'PT Diva Kencana Borneo';
   wb.lastModifiedBy = 'DEM System';
@@ -609,13 +613,13 @@ export function exportAllDataToXLSX(payload: ExportPayload, companyName?: string
   const safeCompany = (companyName || 'DEM_System').replace(/[^a-zA-Z0-9]/g, '_');
   const fileName = `${safeCompany}_DataMentah_${dateStr}.xlsx`;
 
-  wb.xlsx.writeBuffer().then(buffer => {
-    triggerDownload(buffer, fileName);
-  });
+  const buffer = await wb.xlsx.writeBuffer();
+  triggerDownload(buffer, fileName);
 }
 
-export function exportToExcel(data: any[], fileName: string): void {
+export async function exportToExcel(data: any[], fileName: string): Promise<void> {
   if (!data || data.length === 0) return;
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Data');
   const headers = Object.keys(data[0]);
@@ -638,16 +642,15 @@ export function exportToExcel(data: any[], fileName: string): void {
   data.forEach(r => ws.addRow(r));
 
   const outFileName = `${fileName}_${todayLocalISO()}.xlsx`;
-  wb.xlsx.writeBuffer().then(buffer => {
-    triggerDownload(buffer, outFileName);
-  });
+  const buffer = await wb.xlsx.writeBuffer();
+  triggerDownload(buffer, outFileName);
 }
 
 /**
  * Export Rekap Harian Bulanan Pemantauan Air Limbah ke XLSX
  * Format kolom sesuai lampiran dokumen bukti bulanan dengan baris ringkasan di bawah.
  */
-export function exportMonthlyWastewaterRecapToXLSX(
+export async function exportMonthlyWastewaterRecapToXLSX(
   locationCode: string,
   locationName: string,
   period: string, // YYYY-MM
@@ -667,7 +670,8 @@ export function exportMonthlyWastewaterRecapToXLSX(
     dailyDocumentNo?: string | null;
   }[],
   stats: Record<'ph' | 'tss' | 'debit' | 'fe' | 'mn', { min: number | null; avg: number | null; max: number | null }>
-): void {
+): Promise<void> {
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Rekap Harian');
 
@@ -778,15 +782,15 @@ export function exportMonthlyWastewaterRecapToXLSX(
   addSummaryRow('Maksimum Bulan Ini', 'max');
 
   const fileName = `Rekap_Evidence_AirLimbah_${locationCode}_${period}.xlsx`;
-  wb.xlsx.writeBuffer().then((buffer) => {
-    triggerDownload(buffer, fileName);
-  });
+  const buffer = await wb.xlsx.writeBuffer();
+  triggerDownload(buffer, fileName);
 }
 
 /**
  * Export tabel Rekonsiliasi Peran (/users vs /roles) ke XLSX (K-03).
  */
-export function exportRoleReconciliationToXLSX(rows: ReconciliationRow[]): void {
+export async function exportRoleReconciliationToXLSX(rows: ReconciliationRow[]): Promise<void> {
+  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Rekonsiliasi Peran');
 
@@ -843,7 +847,6 @@ export function exportRoleReconciliationToXLSX(rows: ReconciliationRow[]): void 
   }
 
   const fileName = `Rekonsiliasi_Peran_${todayLocalISO()}.xlsx`;
-  wb.xlsx.writeBuffer().then((buffer) => {
-    triggerDownload(buffer, fileName);
-  });
+  const buffer = await wb.xlsx.writeBuffer();
+  triggerDownload(buffer, fileName);
 }

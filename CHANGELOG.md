@@ -1,6 +1,46 @@
 # Changelog — DEM (Diva Enviro Monitor)
 
-Seluruh perubahan utama hingga versi **3.1.0 (Remediasi Audit Menyeluruh P0/P1/P2)** pada proyek **DEM — Diva Enviro Monitor** (PT Diva Kencana Borneo).
+Seluruh perubahan utama hingga versi **3.3.0 (Remediasi Audit Keamanan, Integritas, Kinerja, Aksesibilitas & Kualitas Kode P0–P3)** pada proyek **DEM — Diva Enviro Monitor** (PT Diva Kencana Borneo).
+
+---
+
+## [3.3.0] — 2026-12-09 (Remediasi Audit P0–P3)
+
+### 1. Prioritas P0 — Keamanan, Resolusi Peran & Proteksi Runtime
+- **Unifikasi Resolusi Peran (`shared/roles.ts`, `src/services/authService.tsx`, `firestore.rules`, `storage.rules`, `functions/src/authz.ts`)**: Menyeragamkan urutan resolusi peran (*break-glass* 2 email -> `/roles/{email}.level` huruf kecil dengan fallback doc ID lama -> *custom claim* malas via `hasUsableClaimRole()` -> `'Viewer'`) beserta konversi timestamp `getTimeMs()` lintas `Timestamp`/`Date`/`number`/`string`.
+- **Hardening Aturan Keamanan, App Check & CSP (`firestore.rules`, `src/utils/firebaseAuth.ts`, `server.ts`, `index.html`, `public/theme-init.js`)**: Mengonfigurasi inisialisasi Firebase App Check opsional via `VITE_RECAPTCHA_SITE_KEY`, memindahkan skrip inisialisasi tema ke `/public/theme-init.js`, dan memperketat CSP tanpa `'unsafe-inline'` pada `script-src` serta membatasi paginasi baca `/audit_logs`.
+
+### 2. Prioritas P1 — Integritas Data, Kebijakan Aksi & UX Aman
+- **Kebijakan Aksi & Perlindungan Evidence (`src/services/actionPolicy.ts`, `firestore.rules`)**: Memisahkan otorisasi aksi granular dan mengunci `evidence_reports` dari penghapusan (`allow delete: if false`) sambil menjaga pemisahan tugas (*Disiapkan ≠ Diperiksa ≠ Disetujui*).
+- **Penggantian Dialog Browser & Konfigurasi Build (`firebase.json`, `index.html`, `src/App.tsx`, `src/components/*`)**: Menghilangkan pemanggilan `alert()`/`window.open()` yang tersisa, mengaktifkan `predeploy` pada `firebase.json`, pembacaan versi aplikasi dinamis dari `package.json`, dan header `no-cache` pada `index.html`.
+
+### 3. Prioritas P2 — Kinerja Bundel, Aksesibilitas & Font
+- **Lazy Loading & Strategi Data (`src/AppRoutes.tsx`, `src/hooks/useFirestoreData.ts`, `vite.config.ts`)**: Memecah rute modul secara *lazy*, memecah vendor chunk (`firebase`, `recharts`, `motion`, `lucide`, `zod`), dan mengoptimalkan pembacaan Firestore menjadi *one-time `getDocs`* pada `dashboard`/`executive` serta listener `onSnapshot` aktif sesuai tab.
+- **Aksesibilitas Modal, Tipografi & Kontras (`src/components/Modal.tsx`, `src/index.css`, `index.html`)**: Memindahkan font ke `index.html`, meningkatkan ukuran teks mikro minimum (`text-[10.5px]`), meningkatkan kontras dark mode (`--theme-text-low: #8296AD`), menambahkan `aria-label`, dan menyediakan `Modal.tsx` dengan fokus trap & `Escape` handler.
+
+### 4. Prioritas P3 — Kualitas Kode, Pengetikan Ketat & Dokumentasi
+- **Zero ESLint Error/Warning (`eslint.config.js`, `package.json`, komponen & layanan)**: Memperbaiki seluruh error `no-undef` pada `public/theme-init.js` dan membersihkan seluruh peringatan lint sehingga `npm run lint:code` (`eslint . --max-warnings=0`) lolos bersih.
+- **Pengetikan TypeScript Ketat (`src/services/db/*`, `src/services/auditService.ts`, `src/services/authService.tsx`)**: Menghapus penggunaan `any` pada lapisan layanan DB, audit log, dan autentikasi.
+- **Dekomposisi `src/App.tsx` (`src/hooks/useCrudHandlers.ts`, `src/AppRoutes.tsx`)**: Memisahkan seluruh handler CRUD ke `useCrudHandlers` dan *view routing* ke `AppRoutes` agar `src/App.tsx` tetap ringkas dan modular.
+- **Dokumentasi & Pengujian (`CHANGELOG.md`, `README.md`, `package.json`)**: Memutakhirkan versi `3.3.0` dan menambahkan panduan lengkap menjalankan seluruh suite pengujian.
+
+---
+
+## [3.2.0] — 2026-12-03 (Tahap 4A & 4B)
+
+### 1. Model Domain Lingkungan (D-03, D-04, D-05, D-06, T-01)
+- **[D-03] Limbah B3 (`waste_storage_rules`, `tps_locations`, `wasteLedger.ts`, `WasteB3View.tsx`)**: Menambahkan master masa simpan LB3 (`Kategori 1/2`, band timbulan manual oleh Superintendent, rata-rata 30 hari pendukung), master lokasi & kapasitas TPS per satuan (`kg`/`m3`/`drum`/`liter`), serta kolom `generatedDate` pada form masuk LB3.
+- **[D-04] Jaminan Reklamasi & Pascatambang (`guarantee_obligations`, `app_meta/guarantee_types`, `guaranteeMetrics.ts`, `ReclamationGuaranteeView.tsx`)**: Memisahkan subtotal Jamrek vs JamPT, memisahkan status `overdueCount` dari `expiringCount`, menambahkan pelacakan pencairan (*release tracking*), serta rekonsiliasi Kewajiban SK vs Realisasi.
+- **[D-05] Penilaian Keberhasilan Reklamasi (`reclamation_assessments`, `app_meta/reclamation_criteria`, `reclamationAssessment.ts`, `ReclamationView.tsx`)**: Perhitungan tingkat tumbuh, kerapatan tanam/Ha, dan skor tertimbang berbasis kriteria master (menghasilkan `BELUM DIEVALUASI` jika bobot belum terisi/diverifikasi).
+- **[D-06] GRK Multi-Gas & Konversi Satuan (`app_meta/gwp_sets`, `ghgCalc.ts`, `GhgInventoryView.tsx`)**: Mendukung `CO2`/`CH4`/`N2O`, master Set GWP (`IPCC_AR5`/`IPCC_AR6`/`CUSTOM`) dengan default `null` / `Perlu verifikasi`, serta konversi aman `kWh <-> MWh` dan `kg <-> ton`.
+- **[T-01] Matriks Hak Akses (`permissionService.ts`, `AdminManagementView.tsx`)**: Menjadikan `app_meta/permission_matrix` aktif secara nyata dengan mode **restrict-only** (tidak pernah mengangkat peran melampaui RBAC/Firestore Rules), normalisasi ID modul `approval -> registration_approval`, dan guard anti-lockout Admin.
+
+### 2. Kinerja, Keamanan Server & Pemeliharaan (S-01–S-04, S-06, S-09, R-02–R-04)
+- **[S-01] Paginasi Jendela Awal 12 Bulan**: `useFirestoreData.ts` dan modul pemantauan/operasional memuat 12 bulan terakhir secara default dengan tombol `"Muat Data Sebelumnya (> 12 Bulan)"` / `"Muat Seluruh Histori TPS"`.
+- **[S-02] Firebase Storage Foto Sampling (`storage.rules`, `photos.ts`, `PhotoUploader.tsx`, `AdminManagementView.tsx`)**: Foto sampling baru diunggah ke Firebase Storage (`wastewater_photos/{id}.jpg` + `sha256`), disertai tombol migrasi Admin untuk foto legacy base64.
+- **[S-03 & S-04] Hardening Express & Multi-Tab Firestore (`server.ts`, `firebaseAuth.ts`)**: Menambahkan `helmet` (CSP kompatibel Firebase/Google OAuth + COOP `same-origin-allow-popups`), `compression`, header cache `/assets` 1 tahun, `x-powered-by` dinonaktifkan, serta `persistentMultipleTabManager()`.
+- **[S-06] Optimasi Bundel (`exportService.ts`, `vite.config.ts`)**: Lazy-load `exceljs` secara dinamis saat ekspor dipanggil agar tidak membebani unduhan awal.
+- **[S-09 & R-02–R-04] Dokumentasi, ESLint & CI (`docs/BREAK_GLASS.md`, `eslint.config.js`, `.github/workflows/ci.yml`, `package.json`, `metadata.json`)**: Penyelarasan versi `3.2.0`, prosedur akun darurat break-glass, linting kode & rules (`@firebase/eslint-plugin-security-rules`), serta workflow CI GitHub Actions.
 
 ---
 
