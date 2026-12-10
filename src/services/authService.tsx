@@ -78,12 +78,15 @@ const withTimeout = <T,>(
   timeoutMs = 8000,
   errorMsg = "Koneksi Firestore mengalami batas waktu. Periksa koneksi internet Anda."
 ): Promise<T> => {
+  let timerId: ReturnType<typeof setTimeout> | undefined;
   return Promise.race([
     promise,
-    new Promise<T>((_, reject) =>
-      setTimeout(() => reject(new Error(errorMsg)), timeoutMs)
-    ),
-  ]);
+    new Promise<T>((_, reject) => {
+      timerId = setTimeout(() => reject(new Error(errorMsg)), timeoutMs);
+    }),
+  ]).finally(() => {
+    if (timerId !== undefined) clearTimeout(timerId);
+  });
 };
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -111,169 +114,217 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const lastUidRef = useRef<string | null>(null);
+  const inFlightProfileFetchesRef = useRef<Map<string, Promise<UserProfile | null>>>(new Map());
 
-  const fetchUserProfile = async (firebaseUser: User): Promise<UserProfile | null> => {
-    try {
-      // Reload untuk memperoleh status emailVerified terbaru setelah verifikasi link
+  const fetchUserProfile = (firebaseUser: User): Promise<UserProfile | null> => {
+    const existing = inFlightProfileFetchesRef.current.get(firebaseUser.uid);
+    if (existing) {
+      return existing;
+    }
+
+    const promise = (async (): Promise<UserProfile | null> => {
       try {
-        await reload(firebaseUser);
-      } catch {
-        // non-fatal jika offline
-      }
-
-      if (!firebaseUser.emailVerified) {
-        setProfile(null);
-        setIsNewUser(false);
-        setAuthError(null);
-        return null;
-      }
-
-      const userRef = doc(db, 'users', firebaseUser.uid);
-      
-      const userDoc = await withTimeout(
-        getDoc(userRef),
-        8000,
-        "Gagal membaca data pengguna dari Firestore (timeout). Silakan coba lagi."
-      );
-
-      if (userDoc.exists()) {
-        const data = userDoc.data() as Partial<UserProfile> & {
-          deleted?: boolean;
-          createdAt?: FirestoreTimestampValue;
-          updatedAt?: FirestoreTimestampValue;
-        };
-        const email = firebaseUser.email || data.email || '';
-        const flags = getCachedFeatureFlags();
-
-        let roleDocLevel: unknown = undefined;
-        if (!isBreakGlassEmail(email) && email) {
-          const lowerId = roleDocIdFor(email);
+        // Reload hanya bila emailVerified belum true (menghindari panggilan ekstra saat login Google)
+        if (!firebaseUser.emailVerified) {
           try {
-            let roleDoc = await getDoc(doc(db, 'roles', lowerId));
-            if (!roleDoc.exists() && email.trim() !== lowerId) {
-              roleDoc = await getDoc(doc(db, 'roles', email.trim()));
-            }
-            if (roleDoc.exists()) {
-              roleDocLevel = roleDoc.data()?.level;
-            }
+            await reload(firebaseUser);
           } catch {
-            // non-fatal, fallback ke custom claim (jika aktif) atau Viewer
+            // non-fatal jika offline
           }
         }
 
-        let claimsRole: unknown = undefined;
-        if (!isBreakGlassEmail(email) && !roleDocLevel && flags.roleClaims) {
-          try {
-            const idTokenRes = await firebaseUser.getIdTokenResult();
-            if (hasUsableClaimRole(idTokenRes.claims)) {
-              claimsRole = idTokenRes.claims.role;
-            }
-          } catch {
-            // non-fatal
-          }
+        if (!firebaseUser.emailVerified) {
+          setProfile(null);
+          setIsNewUser(false);
+          setAuthError(null);
+          return null;
         }
 
-        const effectiveUserRole = resolveAuthoritativeRole({
-          email,
-          roleDocLevel,
-          claimsRole,
-          roleClaimsEnabled: flags.roleClaims,
-        });
+        const userRef = doc(db, 'users', firebaseUser.uid);
 
-        const blockedStatuses = ['Disabled', 'Deleted', 'Rejected', 'Pending', 'Suspended'];
-        const isBlocked =
-          (data.status && blockedStatuses.includes(data.status)) ||
-          data.deleted === true ||
-          data.isActive === false;
-        const resolvedStatus = data.status || 'Pending';
-        const isApproved = isBlocked
-          ? false
-          : resolvedStatus === 'Active' && data.isApproved === true;
-        const isActive = isBlocked
-          ? false
-          : data.isActive !== false && data.deleted !== true;
-
-        const createdAtMs = getTimeMs(data.createdAt);
-        const updatedAtMs = getTimeMs(data.updatedAt);
-        const createdAtStr = createdAtMs > 0 ? new Date(createdAtMs).toISOString() : new Date().toISOString();
-        const updatedAtStr = updatedAtMs > 0 ? new Date(updatedAtMs).toISOString() : new Date().toISOString();
-
-        const updatedProfile: UserProfile = {
-          ...data,
-          uid: firebaseUser.uid,
-          name: data.fullName || data.displayName || data.name || firebaseUser.displayName || 'Pengguna',
-          fullName: data.fullName || data.displayName || data.name || firebaseUser.displayName || 'Pengguna',
-          displayName: data.displayName || data.fullName || data.name || firebaseUser.displayName || 'Pengguna',
-          email: email || '',
-          photoURL: firebaseUser.photoURL || data.photoURL || '',
-          role: normalizeRole(effectiveUserRole),
-          status: resolvedStatus,
-          isApproved,
-          isActive,
-          emailVerified: Boolean(firebaseUser.emailVerified),
-          createdAt: createdAtStr,
-          updatedAt: updatedAtStr
-        };
-        
-        setAuditActorContext(updatedProfile.role, updatedProfile.fullName);
-        setProfile(updatedProfile);
-        setIsNewUser(false);
-        setAuthError(null);
-        return updatedProfile;
-      } else {
-        // Document users/{uid} does NOT exist -> create strictly Pending Viewer doc
-        const defaultFirestoreData = {
-          uid: firebaseUser.uid,
-          email: firebaseUser.email || '',
-          displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Pengguna',
-          fullName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Pengguna',
-          name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Pengguna',
-          photoURL: firebaseUser.photoURL || '',
-          company: 'PT Diva Kencana Borneo',
-          phone: '',
-          department: 'Umum',
-          position: 'Staff',
-          site: 'Main Site',
-          status: 'Pending' as const,
-          role: 'Viewer',
-          isApproved: false,
-          emailVerified: Boolean(firebaseUser.emailVerified),
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
-          lastLogin: new Date().toISOString(),
-          loginCount: 1,
-          approvedBy: null,
-          approvedAt: null,
-          isActive: true,
-          deleted: false
-        };
-
-        await withTimeout(
-          setDoc(userRef, defaultFirestoreData),
+        const userDoc = await withTimeout(
+          getDoc(userRef),
           8000,
-          "Gagal membuat dokumen pengguna baru di Firestore (timeout)."
+          "Gagal membaca data pengguna dari Firestore (timeout). Silakan coba lagi."
         );
 
-        const defaultProfileState: UserProfile = {
-          ...defaultFirestoreData,
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString()
-        };
+        if (userDoc.exists()) {
+          const data = userDoc.data() as Partial<UserProfile> & {
+            deleted?: boolean;
+            createdAt?: FirestoreTimestampValue;
+            updatedAt?: FirestoreTimestampValue;
+          };
+          const email = firebaseUser.email || data.email || '';
+          const flags = getCachedFeatureFlags();
+          const isBreakGlass = isBreakGlassEmail(email);
 
-        setAuditActorContext(defaultProfileState.role, defaultProfileState.fullName);
-        setProfile(defaultProfileState);
-        setIsNewUser(false);
-        setAuthError(null);
-        return defaultProfileState;
+          // Jika akun break-glass terjebak pada status Pending awal (belum disetujui),
+          // aktifkan profilnya secara aman sesuai otorisasi break-glass.
+          let workingData = { ...data };
+          if (
+            isBreakGlass &&
+            workingData.status === 'Pending' &&
+            workingData.isApproved === false &&
+            workingData.isActive !== false &&
+            workingData.deleted !== true
+          ) {
+            try {
+              await updateDoc(userRef, {
+                status: 'Active',
+                isApproved: true,
+                role: 'Admin',
+                emailVerified: true,
+                updatedAt: serverTimestamp(),
+              });
+              workingData = {
+                ...workingData,
+                status: 'Active',
+                isApproved: true,
+                role: 'Admin',
+                emailVerified: true,
+              };
+            } catch {
+              // fallback lanjut pembacaan profil; rules menentukan akses selanjutnya
+            }
+          }
+
+          let roleDocLevel: unknown = undefined;
+          if (!isBreakGlass && email) {
+            const lowerId = roleDocIdFor(email);
+            try {
+              let roleDoc = await getDoc(doc(db, 'roles', lowerId));
+              if (!roleDoc.exists() && email.trim() !== lowerId) {
+                roleDoc = await getDoc(doc(db, 'roles', email.trim()));
+              }
+              if (roleDoc.exists()) {
+                roleDocLevel = roleDoc.data()?.level;
+              }
+            } catch {
+              // non-fatal, fallback ke custom claim (jika aktif) atau Viewer
+            }
+          }
+
+          let claimsRole: unknown = undefined;
+          if (!isBreakGlass && !roleDocLevel && flags.roleClaims) {
+            try {
+              const idTokenRes = await firebaseUser.getIdTokenResult();
+              if (hasUsableClaimRole(idTokenRes.claims)) {
+                claimsRole = idTokenRes.claims.role;
+              }
+            } catch {
+              // non-fatal
+            }
+          }
+
+          const effectiveUserRole = resolveAuthoritativeRole({
+            email,
+            roleDocLevel,
+            claimsRole,
+            roleClaimsEnabled: flags.roleClaims,
+          });
+
+          const blockedStatuses = ['Disabled', 'Deleted', 'Rejected', 'Pending', 'Suspended'];
+          const isBlocked =
+            (workingData.status && blockedStatuses.includes(workingData.status)) ||
+            workingData.deleted === true ||
+            workingData.isActive === false;
+          const resolvedStatus = workingData.status || 'Pending';
+          const isApproved = isBlocked
+            ? false
+            : resolvedStatus === 'Active' && workingData.isApproved === true;
+          const isActive = isBlocked
+            ? false
+            : workingData.isActive !== false && workingData.deleted !== true;
+
+          const createdAtMs = getTimeMs(workingData.createdAt);
+          const updatedAtMs = getTimeMs(workingData.updatedAt);
+          const createdAtStr = createdAtMs > 0 ? new Date(createdAtMs).toISOString() : new Date().toISOString();
+          const updatedAtStr = updatedAtMs > 0 ? new Date(updatedAtMs).toISOString() : new Date().toISOString();
+
+          const updatedProfile: UserProfile = {
+            ...workingData,
+            uid: firebaseUser.uid,
+            name: workingData.fullName || workingData.displayName || workingData.name || firebaseUser.displayName || 'Pengguna',
+            fullName: workingData.fullName || workingData.displayName || workingData.name || firebaseUser.displayName || 'Pengguna',
+            displayName: workingData.displayName || workingData.fullName || workingData.name || firebaseUser.displayName || 'Pengguna',
+            email: email || '',
+            photoURL: firebaseUser.photoURL || workingData.photoURL || '',
+            role: normalizeRole(effectiveUserRole),
+            status: resolvedStatus,
+            isApproved,
+            isActive,
+            emailVerified: Boolean(firebaseUser.emailVerified),
+            createdAt: createdAtStr,
+            updatedAt: updatedAtStr
+          };
+
+          setAuditActorContext(updatedProfile.role, updatedProfile.fullName);
+          setProfile(updatedProfile);
+          setIsNewUser(false);
+          setAuthError(null);
+          return updatedProfile;
+        } else {
+          // Document users/{uid} does NOT exist:
+          // Akun reguler dibuat sebagai Viewer + Pending; akun break-glass aktif sebagai Admin
+          const isBreakGlass = isBreakGlassEmail(firebaseUser.email);
+          const defaultFirestoreData = {
+            uid: firebaseUser.uid,
+            email: firebaseUser.email || '',
+            displayName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Pengguna',
+            fullName: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Pengguna',
+            name: firebaseUser.displayName || firebaseUser.email?.split('@')[0] || 'Pengguna',
+            photoURL: firebaseUser.photoURL || '',
+            company: 'PT Diva Kencana Borneo',
+            phone: '',
+            department: isBreakGlass ? 'KPL / Environmental' : 'Umum',
+            position: isBreakGlass ? 'Administrator' : 'Staff',
+            site: 'Main Site',
+            status: (isBreakGlass ? 'Active' : 'Pending') as 'Active' | 'Pending',
+            role: isBreakGlass ? 'Admin' : 'Viewer',
+            isApproved: isBreakGlass,
+            emailVerified: Boolean(firebaseUser.emailVerified),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+            lastLogin: new Date().toISOString(),
+            loginCount: 1,
+            approvedBy: isBreakGlass ? 'system-break-glass' : null,
+            approvedAt: null,
+            isActive: true,
+            deleted: false
+          };
+
+          await withTimeout(
+            setDoc(userRef, defaultFirestoreData),
+            8000,
+            "Gagal membuat dokumen pengguna baru di Firestore (timeout)."
+          );
+
+          const defaultProfileState: UserProfile = {
+            ...defaultFirestoreData,
+            createdAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString()
+          };
+
+          setAuditActorContext(defaultProfileState.role, defaultProfileState.fullName);
+          setProfile(defaultProfileState);
+          setIsNewUser(false);
+          setAuthError(null);
+          return defaultProfileState;
+        }
+      } catch (error: unknown) {
+        console.error("Error fetching/creating user profile in Firestore:", error);
+        const errMsg = error instanceof Error ? error.message : "Gagal memuat profil pengguna dari Firestore.";
+        setAuthError(errMsg);
+        setAuditActorContext(null, null);
+        setProfile(null);
+        throw error;
       }
-    } catch (error: unknown) {
-      console.error("Error fetching/creating user profile in Firestore:", error);
-      const errMsg = error instanceof Error ? error.message : "Gagal memuat profil pengguna dari Firestore.";
-      setAuthError(errMsg);
-      setAuditActorContext(null, null);
-      setProfile(null);
-      throw error;
-    }
+    })().finally(() => {
+      inFlightProfileFetchesRef.current.delete(firebaseUser.uid);
+    });
+
+    inFlightProfileFetchesRef.current.set(firebaseUser.uid, promise);
+    return promise;
   };
 
   const refreshProfile = async () => {
@@ -410,14 +461,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     // [T-08] Login Google hanya meminta scope minimal (openid/email/profile),
     // tanpa drive.file. Scope Google Drive hanya diminta saat Admin menghubungkan Backup Drive.
     const provider = new GoogleAuthProvider();
-    
+    provider.setCustomParameters({ prompt: 'select_account' });
+
     try {
-      setLoading(true);
       setAuthError(null);
 
       const result = await withTimeout(
         signInWithPopup(auth, provider),
-        30000,
+        120000,
         "Proses masuk Google membutuhkan waktu terlalu lama atau dibatalkan."
       );
 
@@ -433,7 +484,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
             collection: 'users',
             module: 'auth',
             recordId: result.user.uid,
-            action: 'update',
+            action: 'login',
             details: `LOGIN: ${result.user.email}`
           }).catch(() => {});
         }
@@ -443,8 +494,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const errorMsg = error instanceof Error ? error.message : "Gagal masuk menggunakan Akun Google.";
       setAuthError(errorMsg);
       throw error;
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -490,7 +539,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const loginWithEmail = async (email: string, pass: string) => {
     try {
-      setLoading(true);
       setAuthError(null);
       const cred = await signInWithEmailAndPassword(auth, email.trim(), pass);
       const firebaseUser = cred.user;
@@ -511,7 +559,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           collection: 'users',
           module: 'auth',
           recordId: firebaseUser.uid,
-          action: 'update',
+          action: 'login',
           details: `LOGIN: ${firebaseUser.email}`
         }).catch(() => {});
       }
@@ -520,8 +568,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const errorMsg = error instanceof Error ? error.message : "Gagal masuk. Periksa email dan password.";
       setAuthError(errorMsg);
       throw error;
-    } finally {
-      setLoading(false);
     }
   };
 
@@ -531,7 +577,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     try {
-      setLoading(true);
       setAuthError(null);
       const cred = await createUserWithEmailAndPassword(auth, data.email.trim(), data.password);
       const firebaseUser = cred.user;
@@ -594,14 +639,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const errorMsg = error instanceof Error ? error.message : "Gagal melakukan pendaftaran akun.";
       setAuthError(errorMsg);
       throw error;
-    } finally {
-      setLoading(false);
     }
   };
 
   const sendPasswordReset = async (email: string) => {
     try {
-      setLoading(true);
       setAuthError(null);
       await sendPasswordResetEmail(auth, email.trim());
       if (user && user.emailVerified && isActiveApproved(profile)) {
@@ -618,8 +660,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const errorMsg = error instanceof Error ? error.message : "Gagal mengirimkan email reset password.";
       setAuthError(errorMsg);
       throw error;
-    } finally {
-      setLoading(false);
     }
   };
 

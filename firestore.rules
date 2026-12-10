@@ -1122,6 +1122,7 @@ service cloud.firestore {
       allow list: if isActiveMember() && isAdmin();
 
       // Pendaftaran mandiri diizinkan HANYA sebagai Viewer + Pending + Belum Disetujui
+      // Pengecualian khusus: akun break-glass terverifikasi dapat mem-bootstrap profil Active + Admin miliknya sendiri
       allow create: if request.auth != null
         && request.auth.uid == userId
         && !('level' in request.resource.data)
@@ -1134,11 +1135,21 @@ service cloud.firestore {
         ])
         && (!('uid' in request.resource.data) || request.resource.data.uid == request.auth.uid)
         && (!('email' in request.resource.data) || request.resource.data.email == request.auth.token.email)
-        && (!('role' in request.resource.data) || request.resource.data.role == 'Viewer')
-        && (!('isApproved' in request.resource.data) || request.resource.data.isApproved == false)
-        && (!('status' in request.resource.data) || request.resource.data.status == 'Pending')
         && (!('isActive' in request.resource.data) || request.resource.data.isActive == true)
-        && (!('deleted' in request.resource.data) || request.resource.data.deleted == false);
+        && (!('deleted' in request.resource.data) || request.resource.data.deleted == false)
+        && (
+          (
+            (!('role' in request.resource.data) || request.resource.data.role == 'Viewer')
+            && (!('isApproved' in request.resource.data) || request.resource.data.isApproved == false)
+            && (!('status' in request.resource.data) || request.resource.data.status == 'Pending')
+          ) || (
+            isVerifiedUser()
+            && isBreakGlassAdmin()
+            && request.resource.data.get('role', '') == 'Admin'
+            && request.resource.data.get('isApproved', false) == true
+            && request.resource.data.get('status', '') == 'Active'
+          )
+        );
 
       // [K-03] Update profil non-hak-akses oleh user sendiri;
       // Perubahan field 'role' pada /users/{userId} hanya boleh oleh Strict Admin dan bukan untuk akun sendiri.
@@ -1152,6 +1163,18 @@ service cloud.firestore {
           request.resource.data.get('approvedAt', null) == resource.data.get('approvedAt', null)
           || request.resource.data.approvedAt == request.time
         )
+      ) || (
+        isVerifiedUser()
+        && isBreakGlassAdmin()
+        && request.auth.uid == userId
+        && resource.data.get('status', '') == 'Pending'
+        && resource.data.get('isApproved', false) == false
+        && resource.data.get('isActive', true) != false
+        && resource.data.get('deleted', false) != true
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'isApproved', 'role', 'emailVerified', 'updatedAt'])
+        && request.resource.data.get('status', '') == 'Active'
+        && request.resource.data.get('isApproved', false) == true
+        && request.resource.data.get('role', '') == 'Admin'
       ) || (
         request.auth != null
         && request.auth.uid == userId

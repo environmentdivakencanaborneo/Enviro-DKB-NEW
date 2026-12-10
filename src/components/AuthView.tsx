@@ -41,7 +41,8 @@ export default function AuthView() {
     logout,
     refreshProfile,
     loading,
-    authError
+    authError,
+    clearAuthError
   } = useAuth();
 
   const [mode, setMode] = useState<AuthMode>('login');
@@ -106,9 +107,52 @@ export default function AuthView() {
     return null;
   };
 
+  const formatFirebaseAuthError = (err: unknown, fallbackMsg: string): string => {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err
+        ? String((err as { code?: unknown }).code || '')
+        : '';
+    const rawMsg = err instanceof Error ? err.message : '';
+    const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+    if (
+      code === 'auth/invalid-credential' ||
+      code === 'auth/user-not-found' ||
+      code === 'auth/wrong-password'
+    ) {
+      return 'Email atau password yang Anda masukkan salah.';
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return "Metode autentikasi Email/Password belum diaktifkan di Firebase Console. Silakan gunakan tombol 'Masuk Dengan Akun Google' di bawah.";
+    }
+    if (code === 'auth/popup-closed-by-user') {
+      return 'Jendela login Google ditutup sebelum proses selesai. Silakan coba lagi.';
+    }
+    if (code === 'auth/cancelled-popup-request') {
+      return 'Permintaan pop-up sebelumnya dibatalkan. Silakan klik tombol login sekali lagi.';
+    }
+    if (code === 'auth/popup-blocked' || code === 'auth/cannot-show-popup-request') {
+      return 'Pop-up login Google diblokir oleh browser. Izinkan pop-up untuk situs ini pada bilah alamat browser lalu coba lagi.';
+    }
+    if (code === 'auth/unauthorized-domain') {
+      return `Domain (${host}) belum diizinkan di Firebase Console → Authentication → Settings → Authorized domains.`;
+    }
+    if (code === 'auth/network-request-failed') {
+      return 'Koneksi jaringan ke layanan Firebase terganggu. Periksa koneksi internet Anda lalu coba lagi.';
+    }
+    if (code === 'auth/too-many-requests') {
+      return 'Terlalu banyak percobaan login gagal. Silakan tunggu beberapa menit sebelum mencoba kembali.';
+    }
+    if (rawMsg.includes('requests-from-referer') || rawMsg.includes('API_KEY_HTTP_REFERRER_BLOCKED')) {
+      return 'Permintaan ditolak oleh pembatasan HTTP Referer API Key di Google Cloud Console.';
+    }
+    return rawMsg || fallbackMsg;
+  };
+
   const handleEmailLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
+    clearAuthError();
     if (!loginEmail.trim() || !loginPassword) {
       setErrorMsg("Email dan password wajib diisi.");
       return;
@@ -116,29 +160,26 @@ export default function AuthView() {
     setSubmitting(true);
     try {
       await loginWithEmail(loginEmail, loginPassword);
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error(e);
-      let msg = "Gagal masuk. Periksa kembali email dan password Anda.";
-      if (e.code === 'auth/invalid-credential' || e.code === 'auth/user-not-found' || e.code === 'auth/wrong-password') {
-        msg = "Email atau password yang Anda masukkan salah.";
-      } else if (e.code === 'auth/operation-not-allowed') {
-        msg = "Metode autentikasi Email/Password belum diaktifkan di Firebase Console. Silakan gunakan tombol 'Masuk Dengan Akun Google' di bawah.";
-      } else if (e.message) {
-        msg = e.message;
-      }
-      setErrorMsg(msg);
+      setErrorMsg(formatFirebaseAuthError(e, "Gagal masuk. Periksa kembali email dan password Anda."));
     } finally {
       setSubmitting(false);
     }
   };
 
   const handleGoogleLogin = async () => {
+    if (submitting) return;
     setErrorMsg('');
+    clearAuthError();
+    setSubmitting(true);
     try {
       await loginWithGoogle();
-    } catch (e: any) {
+    } catch (e: unknown) {
       console.error(e);
-      setErrorMsg(e.message || "Gagal masuk menggunakan Akun Google.");
+      setErrorMsg(formatFirebaseAuthError(e, "Gagal masuk menggunakan Akun Google."));
+    } finally {
+      setSubmitting(false);
     }
   };
 
@@ -884,16 +925,27 @@ export default function AuthView() {
 
             <button
               id="google-sign-in-btn"
+              type="button"
+              disabled={submitting}
               onClick={handleGoogleLogin}
-              className="w-full py-3 bg-bg-0 text-text-hi border border-border-neon hover:border-neon-cyan font-semibold rounded-xl text-xs transition-all cursor-pointer flex items-center justify-center gap-2.5 uppercase tracking-wide"
+              className="w-full py-3 bg-bg-0 text-text-hi border border-border-neon hover:border-neon-cyan font-semibold rounded-xl text-xs transition-all cursor-pointer flex items-center justify-center gap-2.5 uppercase tracking-wide disabled:opacity-50"
             >
-              <svg className="h-4 w-4" viewBox="0 0 24 24">
-                <path
-                  fill="#EA4335"
-                  d="M12.24 10.285V14.4h6.887c-.275 1.565-1.88 4.604-6.887 4.604-4.33 0-7.859-3.578-7.859-8s3.53-8 7.859-8c2.46 0 4.105 1.025 5.047 1.926l3.227-3.11C18.281 1.206 15.55 0 12.24 0 5.58 0 0 5.37 0 12s5.58 12 12.24 12c6.96 0 11.57-4.89 11.57-11.79 0-.795-.085-1.4-.195-1.925H12.24z"
-                />
-              </svg>
-              Masuk Dengan Akun Google
+              {submitting ? (
+                <>
+                  <RefreshCw className="h-4 w-4 animate-spin text-neon-cyan" />
+                  <span>Menghubungkan ke Google...</span>
+                </>
+              ) : (
+                <>
+                  <svg className="h-4 w-4" viewBox="0 0 24 24">
+                    <path
+                      fill="#EA4335"
+                      d="M12.24 10.285V14.4h6.887c-.275 1.565-1.88 4.604-6.887 4.604-4.33 0-7.859-3.578-7.859-8s3.53-8 7.859-8c2.46 0 4.105 1.025 5.047 1.926l3.227-3.11C18.281 1.206 15.55 0 12.24 0 5.58 0 0 5.37 0 12s5.58 12 12.24 12c6.96 0 11.57-4.89 11.57-11.79 0-.795-.085-1.4-.195-1.925H12.24z"
+                    />
+                  </svg>
+                  Masuk Dengan Akun Google
+                </>
+              )}
             </button>
 
             {/* REGISTER BUTTON LINK */}
