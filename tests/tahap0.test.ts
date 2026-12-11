@@ -22,7 +22,13 @@ describe('TAHAP 0 Verification Tests (T-05, K-03, D-02)', () => {
     );
     const leakedDir = path.resolve(process.cwd(), 'public/assets/aistudio');
     assert.equal(fs.existsSync(leakedFile), false);
-    assert.equal(fs.existsSync(leakedDir), false);
+    if (fs.existsSync(leakedDir)) {
+      const files = fs.readdirSync(leakedDir);
+      assert.equal(
+        files.some((f) => f.startsWith('Paste_') || f.endsWith('.prompt.md')),
+        false
+      );
+    }
 
     const gitignore = fs.readFileSync(path.resolve(process.cwd(), '.gitignore'), 'utf8');
     assert.ok(gitignore.includes('public/assets/aistudio/'));

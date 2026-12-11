@@ -212,6 +212,25 @@ export default function MonitoringView({
     }
   }, [defaultOfficer, wOfficer, swOfficer]);
 
+  // Keep selected water sampling point synced if master location code/name is edited
+  useEffect(() => {
+    if (locations.length === 0 || editingWaterId) return;
+    const matched = locations.find((l) => l.code === wLocationCode);
+    if (!matched) {
+      const firstActive = locations.find((l) => l.isActive) || locations[0];
+      if (firstActive) {
+        setWLocationCode(firstActive.code);
+        setWLoc(`${firstActive.name} (${firstActive.code})`);
+        setWSource(firstActive.defaultSource);
+      }
+      return;
+    }
+    const formatted = `${matched.name} (${matched.code})`;
+    if (wLoc !== formatted) {
+      setWLoc(formatted);
+    }
+  }, [locations, editingWaterId, wLocationCode, wLoc]);
+
   const [swPhStr, setSwPhStr] = useState('');
   const [swTssStr, setSwTssStr] = useState('');
   const [swDoStr, setSwDoStr] = useState('');
@@ -368,17 +387,23 @@ export default function MonitoringView({
   );
 
   // Duplicate check for Daily ('Harian'): (date, locationCode) must be unique
-  const isDuplicateDaily = useMemo(() => {
-    if (wMonitoringType !== 'Harian' || !wDate || !wLocationCode) return false;
-    return wastewater.some((w) => {
-      if (editingWaterId && w.id === editingWaterId) return false;
-      const type = w.monitoringType ?? 'Harian';
-      if (type !== 'Harian') return false;
-      const match = (w.locationCode && w.locationCode === wLocationCode) ||
-                    (!w.locationCode && w.location.includes(wLocationCode));
-      return w.date === wDate && match;
-    });
+  const duplicateDailyRecord = useMemo(() => {
+    if (wMonitoringType !== 'Harian' || !wDate || !wLocationCode) return null;
+    return (
+      wastewater.find((w) => {
+        if (editingWaterId && w.id === editingWaterId) return false;
+        const type = w.monitoringType ?? 'Harian';
+        if (type !== 'Harian') return false;
+        const match =
+          (w.locationCode && w.locationCode === wLocationCode) ||
+          (!w.locationCode &&
+            (w.location === wLocationCode || w.location.includes(`(${wLocationCode})`)));
+        return w.date === wDate && match;
+      }) || null
+    );
   }, [wMonitoringType, wDate, wLocationCode, wastewater, editingWaterId]);
+
+  const isDuplicateDaily = Boolean(duplicateDailyRecord);
 
   // Set of duplicate Daily keys for legacy data badges in table
   const duplicateDailyKeys = useMemo(() => {
@@ -1300,9 +1325,20 @@ export default function MonitoringView({
               {/* Row 2 */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">
-                    Titik Sampling (Master) *
-                  </label>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label className="block text-[11px] text-text-mid font-bold uppercase">
+                      Titik Sampling (Master) *
+                    </label>
+                    {canManageStd && (
+                      <button
+                        type="button"
+                        onClick={() => setShowLocationModal(true)}
+                        className="text-[10.5px] font-semibold text-neon-cyan hover:underline cursor-pointer"
+                      >
+                        Ubah / Kelola ID Titik
+                      </button>
+                    )}
+                  </div>
                   <select
                     id="water-field-location-select"
                     required
@@ -1323,6 +1359,11 @@ export default function MonitoringView({
                         {loc.name} ({loc.code}) {!loc.isActive ? '[Nonaktif]' : ''}
                       </option>
                     ))}
+                    {wLocationCode && !locations.some((l) => l.code === wLocationCode) && (
+                      <option value={wLocationCode}>
+                        {wLoc || wLocationCode}
+                      </option>
+                    )}
                   </select>
                 </div>
 
@@ -1514,15 +1555,72 @@ export default function MonitoringView({
               </div>
 
               {/* Duplicate Warning Alert */}
-              {isDuplicateDaily && (
-                <div className="p-3.5 rounded-xl bg-neon-amber/10 border border-neon-amber/35 text-neon-amber text-xs flex items-center gap-2.5 font-medium">
-                  <AlertTriangle className="h-5 w-5 shrink-0 text-neon-amber" />
-                  <div>
-                    <span className="font-bold block">Peringatan Duplikasi Data Harian:</span>
-                    <span>
-                      Data harian titik <strong className="font-mono">{wLocationCode}</strong> tanggal{' '}
-                      <strong className="font-mono">{formatIndoDate(wDate)}</strong> sudah ada. Edit data yang ada.
-                    </span>
+              {isDuplicateDaily && duplicateDailyRecord && (
+                <div className="p-3.5 rounded-xl bg-neon-amber/10 border border-neon-amber/35 text-neon-amber text-xs space-y-2.5 font-medium">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="h-5 w-5 shrink-0 text-neon-amber mt-0.5" />
+                    <div className="space-y-1">
+                      <span className="font-bold block">Peringatan Duplikasi Data Harian:</span>
+                      <span className="block">
+                        Data harian titik <strong className="font-mono">{wLocationCode}</strong> tanggal{' '}
+                        <strong className="font-mono">{formatIndoDate(wDate)}</strong> sudah ada (Jam{' '}
+                        <span className="font-mono">{duplicateDailyRecord.sampleTime || '-'}</span> • Petugas:{' '}
+                        {duplicateDailyRecord.officer || '-'}).
+                      </span>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 pl-7">
+                    <button
+                      id="water-dup-apply-edit-btn"
+                      type="button"
+                      onClick={() => {
+                        setEditingWaterId(duplicateDailyRecord.id);
+                        if (!wCorrectionReason.trim()) {
+                          setWCorrectionReason('Pembaruan hasil pengujian harian');
+                        }
+                        if (duplicateDailyRecord.hasPhoto && !wPhoto) {
+                          setIsPhotoLoading(true);
+                          waterQualityService
+                            .getPhoto(duplicateDailyRecord.id)
+                            .then((photoDoc) => {
+                              if (photoDoc) {
+                                setWPhoto({
+                                  downloadUrl: photoDoc.downloadUrl,
+                                  dataUrl: photoDoc.dataUrl,
+                                  mimeType: photoDoc.mimeType,
+                                  width: photoDoc.width,
+                                  height: photoDoc.height,
+                                  sizeBytes: photoDoc.sizeBytes,
+                                });
+                              }
+                            })
+                            .finally(() => {
+                              setIsPhotoLoading(false);
+                            });
+                        }
+                        triggerToast('Mode edit aktif dengan nilai yang baru Anda isi. Klik Update Records untuk menyimpan.', 'info');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-neon-amber/20 hover:bg-neon-amber/30 border border-neon-amber/40 text-neon-amber font-bold text-[11px] cursor-pointer transition-colors"
+                    >
+                      Perbarui Data yang Ada dengan Nilai Ini
+                    </button>
+                    <button
+                      id="water-dup-load-existing-btn"
+                      type="button"
+                      onClick={() => startEditWater(duplicateDailyRecord)}
+                      className="px-3 py-1.5 rounded-lg bg-bg-2/80 hover:bg-bg-1 border border-border-subtle text-text-hi font-semibold text-[11px] cursor-pointer transition-colors"
+                    >
+                      Muat Data Tersimpan
+                    </button>
+                    {canManageStd && (
+                      <button
+                        type="button"
+                        onClick={() => setShowLocationModal(true)}
+                        className="px-3 py-1.5 rounded-lg bg-bg-2/80 hover:bg-bg-1 border border-border-subtle text-neon-cyan font-semibold text-[11px] cursor-pointer transition-colors"
+                      >
+                        Ubah / Tambah ID Titik
+                      </button>
+                    )}
                   </div>
                 </div>
               )}

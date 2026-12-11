@@ -98,12 +98,17 @@ export const waterQualityService = {
     if ((item.monitoringType || 'Harian') === 'Harian' && item.locationCode) {
       const dupQuery = query(
         collection(db, 'wastewater'),
-        where('date', '==', item.date),
-        where('locationCode', '==', item.locationCode),
-        where('monitoringType', '==', 'Harian')
+        where('date', '==', item.date)
       );
       const dupSnap = await getDocs(dupQuery);
-      if (!dupSnap.empty) {
+      const hasDup = dupSnap.docs.some((d) => {
+        const data = d.data() as Partial<WastewaterData>;
+        return (
+          (data.monitoringType ?? 'Harian') === 'Harian' &&
+          data.locationCode === item.locationCode
+        );
+      });
+      if (hasDup) {
         throw new Error(
           `Data harian titik ${item.locationCode} tanggal ${item.date} sudah ada. Edit data yang ada.`
         );
@@ -264,12 +269,17 @@ export const waterQualityService = {
     if (targetType === 'Harian' && targetLocCode) {
       const dupQuery = query(
         collection(db, 'wastewater'),
-        where('date', '==', targetDate),
-        where('locationCode', '==', targetLocCode),
-        where('monitoringType', '==', 'Harian')
+        where('date', '==', targetDate)
       );
       const dupSnap = await getDocs(dupQuery);
-      const otherDups = dupSnap.docs.filter((d) => d.id !== id);
+      const otherDups = dupSnap.docs.filter((d) => {
+        if (d.id === id) return false;
+        const data = d.data() as Partial<WastewaterData>;
+        return (
+          (data.monitoringType ?? 'Harian') === 'Harian' &&
+          data.locationCode === targetLocCode
+        );
+      });
       if (otherDups.length > 0) {
         throw new Error(
           `Data harian titik ${targetLocCode} tanggal ${targetDate} sudah ada. Edit data yang ada.`

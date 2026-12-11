@@ -132,7 +132,7 @@ export default function EvidenceHub({
   useEffect(() => {
     const unsub = wqLocationService.subscribe((locs) => {
       setLocations(locs);
-      if (locs.length > 0 && !selectedLocationCode) {
+      if (locs.length > 0 && (!selectedLocationCode || !locs.some((l) => l.code === selectedLocationCode))) {
         setSelectedLocationCode(locs[0].code);
       }
     });

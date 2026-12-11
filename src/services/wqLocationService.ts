@@ -6,6 +6,7 @@
 import { 
   collection, 
   doc, 
+  getDoc,
   setDoc, 
   onSnapshot, 
   query, 
@@ -74,7 +75,7 @@ export const wqLocationService = {
           }
         }
 
-        const docs = snapshot.docs.map((docSnap) => docSnap.data() as WqLocation);
+        const docs = snapshot.docs.map((docSnap) => ({ ...docSnap.data(), id: docSnap.id }) as WqLocation);
         setOfflineCache('wq_locations', docs);
         callback(docs);
       },
@@ -85,13 +86,19 @@ export const wqLocationService = {
   },
 
   add: async (item: Omit<WqLocation, 'id'>): Promise<WqLocation> => {
-    const id = `WQL-${item.code.trim().toUpperCase()}`;
+    const cleanCode = item.code.trim().toUpperCase();
+    const safeIdPart = cleanCode.replace(/[^A-Z0-9_-]/g, '-').replace(/-+/g, '-');
+    let id = `WQL-${safeIdPart}`;
+    const existingSnap = await getDoc(doc(db, 'wq_locations', id));
+    if (existingSnap.exists()) {
+      id = `WQL-${safeIdPart}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
+    }
     const userEmail = auth.currentUser?.email || 'unknown';
 
     const newLocation: WqLocation = {
       ...item,
       id,
-      code: item.code.trim().toUpperCase(),
+      code: cleanCode,
       name: item.name.trim(),
       defaultSource: item.defaultSource.trim(),
       docSuffix: item.docSuffix?.trim() || '',
@@ -135,8 +142,31 @@ export const wqLocationService = {
     const userEmail = auth.currentUser?.email || 'unknown';
     const docRef = doc(db, 'wq_locations', id);
 
+    const normalizedUpdates: Partial<WqLocation> = { ...updates };
+    if (typeof normalizedUpdates.code === 'string') {
+      normalizedUpdates.code = normalizedUpdates.code.trim().toUpperCase();
+    }
+    if (typeof normalizedUpdates.name === 'string') {
+      normalizedUpdates.name = normalizedUpdates.name.trim();
+    }
+    if (typeof normalizedUpdates.defaultSource === 'string') {
+      normalizedUpdates.defaultSource = normalizedUpdates.defaultSource.trim();
+    }
+    if (typeof normalizedUpdates.docSuffix === 'string') {
+      normalizedUpdates.docSuffix = normalizedUpdates.docSuffix.trim();
+    }
+
+    const partialParse = WqLocationSchema.partial().safeParse(normalizedUpdates);
+    if (!partialParse.success) {
+      const fieldErrors = partialParse.error.flatten().fieldErrors;
+      const errorMsg = Object.entries(fieldErrors)
+        .map(([field, msgs]) => `${field}: ${(msgs as string[]).join(', ')}`)
+        .join('; ');
+      throw new Error(`Validasi Master Lokasi gagal - ${errorMsg}`);
+    }
+
     const updatePayload = {
-      ...updates,
+      ...normalizedUpdates,
       updatedAt: serverTimestamp(),
       updatedBy: userEmail,
     };
@@ -148,11 +178,14 @@ export const wqLocationService = {
         collection: 'wq_locations',
         recordId: id,
         action: 'update',
-        details: `Memperbarui master titik sampling ${id}: ${JSON.stringify(updates)}`,
+        details: `Memperbarui master titik sampling ${id}: ${JSON.stringify(normalizedUpdates)}`,
       });
       await batch.commit();
 
-      triggerToast(`Titik sampling ${id} berhasil diperbarui`, 'success');
+      triggerToast(
+        `Titik sampling ${normalizedUpdates.code || id} berhasil diperbarui`,
+        'success'
+      );
     } catch (err: any) {
       handleFirestoreError(err, OperationType.UPDATE, 'wq_locations');
       throw err;
