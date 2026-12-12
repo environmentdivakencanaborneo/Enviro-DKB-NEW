@@ -13,6 +13,7 @@ import {
   Save, X
 } from 'lucide-react';
 import ModuleErrorBoundary from './ModuleErrorBoundary';
+import { handleGlobalError, triggerToast } from '../utils/errorHandler';
 
 interface CapaViewProps {
   findings: CapaData[];
@@ -47,6 +48,7 @@ export default function CapaView({
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [newStatus, setNewStatus] = useState('');
   const [statusNotes, setStatusNotes] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
 
   const [formData, setFormData] = useState<Partial<CapaData>>({
     source: 'Audit Eksternal',
@@ -83,10 +85,13 @@ export default function CapaView({
 
   const handleSave = async () => {
     if (!canEdit) return onUnauthorizedAction("Simpan Temuan CAPA");
-    
+    if (isSaving) return;
+
     try {
+      setIsSaving(true);
       if (editingId) {
         await capaService.update(editingId, formData);
+        triggerToast('Temuan CAPA berhasil diperbarui.', 'success');
       } else {
         await capaService.add({
           ...(formData as any),
@@ -97,30 +102,40 @@ export default function CapaView({
             updatedBy: userEmail || 'unknown'
           }]
         });
+        triggerToast('Temuan CAPA baru berhasil dicatat.', 'success');
       }
       setFormOpen(false);
       setEditingId(null);
-    } catch (error: any) {
-      console.error("Gagal menyimpan data:", error);
+    } catch (error: unknown) {
+      handleGlobalError(error, 'Simpan Temuan CAPA');
+    } finally {
+      setIsSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!allowedDelete) return onUnauthorizedAction("Hapus Temuan CAPA");
+    if (isSaving) return;
     try {
+      setIsSaving(true);
       await capaService.delete(id);
+      triggerToast('Temuan CAPA berhasil dihapus.', 'success');
       setDeleteConfirm(null);
       setFormOpen(false);
       setEditingId(null);
-    } catch {
+    } catch (error: unknown) {
+      handleGlobalError(error, 'Hapus Temuan CAPA');
       setDeleteConfirm(null);
+    } finally {
+      setIsSaving(false);
     }
   };
 
   const handleUpdateStatus = async () => {
     if (!canEdit) return onUnauthorizedAction("Update Status CAPA");
-    if (!selectedFinding) return;
+    if (!selectedFinding || isSaving) return;
     try {
+      setIsSaving(true);
       const historyEntry: CapaHistory = {
         status: newStatus as any,
         notes: statusNotes,
@@ -128,10 +143,13 @@ export default function CapaView({
         updatedBy: userEmail || 'unknown'
       };
       await capaService.update(selectedFinding.id, { status: newStatus as any }, historyEntry);
+      triggerToast('Status CAPA berhasil diperbarui.', 'success');
       setStatusModalOpen(false);
       setSelectedFinding(null);
-    } catch (e: any) {
-      console.error("Gagal update status:", e);
+    } catch (error: unknown) {
+      handleGlobalError(error, 'Update Status CAPA');
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -659,10 +677,10 @@ export default function CapaView({
                     </button>
                     <button 
                       onClick={handleSave}
-                      disabled={!formData.title || !formData.description || !formData.correctiveAction}
+                      disabled={isSaving || !formData.title || !formData.description || !formData.correctiveAction}
                       className="px-5 py-2.5 text-xs neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer flex items-center gap-2"
                     >
-                      <Save size={14}/> Simpan Data
+                      <Save size={14}/> {isSaving ? 'Menyimpan...' : 'Simpan Data'}
                     </button>
                   </div>
                 </div>
@@ -684,8 +702,8 @@ export default function CapaView({
                   Apakah Anda yakin ingin menghapus temuan <strong className="text-text-hi">"{deleteConfirm.title}"</strong> secara permanen? Tindakan ini tidak dapat dibatalkan.
                 </p>
                 <div className="flex gap-2.5 justify-end mt-6">
-                  <button onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl transition-all cursor-pointer">Batal</button>
-                  <button onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs neon-btn-danger rounded-xl cursor-pointer">Hapus Permanen</button>
+                  <button disabled={isSaving} onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl transition-all cursor-pointer disabled:opacity-50">Batal</button>
+                  <button disabled={isSaving} onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs neon-btn-danger rounded-xl cursor-pointer disabled:opacity-50">{isSaving ? 'Menghapus...' : 'Hapus Permanen'}</button>
                 </div>
               </div>
             </div>

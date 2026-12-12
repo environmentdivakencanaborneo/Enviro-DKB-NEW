@@ -82,7 +82,7 @@ service cloud.firestore {
     // Helper: [K-03] Baca Custom Claims saat flag roleClaims aktif; fallback ke /roles/{email} atau 'Viewer'
     function getUserRole() {
       let hasEmail = request.auth.token != null && 'email' in request.auth.token && request.auth.token.email != null;
-      let email = hasEmail ? request.auth.token.email : '';
+      let email = hasEmail ? request.auth.token.email.lower() : '';
       let hasClaimRole = isRoleClaimsEnabled()
         && request.auth.token != null
         && 'role' in request.auth.token
@@ -100,7 +100,7 @@ service cloud.firestore {
     // Tetap dipagari oleh isActiveMember() pada rule koleksi.
     function isBreakGlassAdmin() {
       let hasEmail = request.auth.token != null && 'email' in request.auth.token && request.auth.token.email != null;
-      let email = hasEmail ? request.auth.token.email : '';
+      let email = hasEmail ? request.auth.token.email.lower() : '';
       return email == 'environmentdivakencanaborneo@gmail.com'
         || email == 'admin@divaborneo.co.id';
     }
@@ -191,6 +191,13 @@ service cloud.firestore {
           d.get('actorRole', null) == null
           || d.actorRole == getUserRole()
           || (isBreakGlassAdmin() && d.actorRole == 'Admin')
+          || (isStrictAdmin() && d.actorRole == 'Admin')
+          || (isManager() && d.actorRole == 'Environment Manager')
+          || (getUserRole() in ['Environment Superintendent', 'Superintendent', 'SUPERINTENDENT', 'superintendent'] && d.actorRole == 'Environment Superintendent')
+          || (getUserRole() in ['Foreman', 'Supervisor'] && d.actorRole == 'Foreman')
+          || (getUserRole() in ['Operator', 'OPERATOR', 'operator'] && d.actorRole == 'Operator')
+          || (isAuditorRole() && d.actorRole == 'Auditor')
+          || (getUserRole() in ['Viewer', 'viewer'] && d.actorRole == 'Viewer')
         )
         && isOptText(d.get('correctionReason', null), 400)
         && (d.get('beforeData', null) == null || d.beforeData is map)
@@ -1190,7 +1197,7 @@ service cloud.firestore {
     // --- COLLECTION: roles [K-03] ---
     match /roles/{email} {
       allow read: if isActiveMember() && (
-        (request.auth.token != null && 'email' in request.auth.token && request.auth.token.email == email)
+        (request.auth.token != null && 'email' in request.auth.token && request.auth.token.email != null && (request.auth.token.email == email || request.auth.token.email.lower() == email))
         || isAdmin()
       );
       allow create: if isActiveMember()
@@ -1198,6 +1205,7 @@ service cloud.firestore {
         && 'email' in request.auth.token
         && request.auth.token.email != null
         && email != request.auth.token.email
+        && email != request.auth.token.email.lower()
         && isText(email, 128)
         && 'level' in request.resource.data
         && isText(request.resource.data.level, 60)
@@ -1210,6 +1218,7 @@ service cloud.firestore {
         && 'email' in request.auth.token
         && request.auth.token.email != null
         && email != request.auth.token.email
+        && email != request.auth.token.email.lower()
         && 'level' in request.resource.data
         && isText(request.resource.data.level, 60)
         && (

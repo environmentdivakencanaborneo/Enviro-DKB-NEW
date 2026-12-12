@@ -48,6 +48,7 @@ export default function EnvironmentalCostsView({
 
   // EDIT STATE
   const [editingCostId, setEditingCostId] = useState<string | null>(null);
+  const [isCostSubmitting, setIsCostSubmitting] = useState(false);
 
   // Form Fields
   const [cBudgetCode, setCBudgetCode] = useState<string>('');
@@ -126,8 +127,9 @@ export default function EnvironmentalCostsView({
     setShowCostForm(true);
   };
 
-  const handleCostSubmit = (e: React.FormEvent) => {
+  const handleCostSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isCostSubmitting) return;
     if (!allowed) return onUnauthorizedAction("Simpan Biaya Lingkungan");
     if (!cOfficer.trim()) {
       triggerToast("Masukkan nama petugas / PIC pengisi anggaran.", 'warning');
@@ -165,24 +167,31 @@ export default function EnvironmentalCostsView({
       officer: cOfficer.trim()
     };
 
-    if (editingCostId) {
-      if (onUpdateCost) {
-        onUpdateCost(editingCostId, payload);
+    try {
+      setIsCostSubmitting(true);
+      if (editingCostId) {
+        if (onUpdateCost) {
+          await onUpdateCost(editingCostId, payload);
+        }
+        setEditingCostId(null);
+      } else if (existingTarget && onUpdateCost) {
+        // Gabungkan ke record anggaran yang sama (tahun + periode + kategori) agar rencana & realisasi selaras
+        await onUpdateCost(existingTarget.id, payload);
+      } else {
+        await onAddCost(payload);
       }
-      setEditingCostId(null);
-    } else if (existingTarget && onUpdateCost) {
-      // Gabungkan ke record anggaran yang sama (tahun + periode + kategori) agar rencana & realisasi selaras
-      onUpdateCost(existingTarget.id, payload);
-    } else {
-      onAddCost(payload);
-    }
 
-    // Reset Form fields
-    setCBudgetCode('');
-    setCNominal('');
-    setCNotes('');
-    setCOfficer('');
-    setShowCostForm(false);
+      // Reset Form fields hanya saat berhasil
+      setCBudgetCode('');
+      setCNominal('');
+      setCNotes('');
+      setCOfficer('');
+      setShowCostForm(false);
+    } catch {
+      // Error toast ditampilkan oleh handleGlobalError; biarkan form terbuka.
+    } finally {
+      setIsCostSubmitting(false);
+    }
   };
 
   // Calculations for KPI Cards
@@ -428,14 +437,15 @@ export default function EnvironmentalCostsView({
                 Batal
               </button>
               <button
-                type="submit" 
-                className={`px-5 py-2 font-bold text-xs rounded-xl transition-all cursor-pointer ${
-                  formTab === 'rencana' 
-                    ? 'neon-btn-primary' 
+                type="submit"
+                disabled={isCostSubmitting}
+                className={`px-5 py-2 font-bold text-xs rounded-xl transition-all cursor-pointer disabled:opacity-50 ${
+                  formTab === 'rencana'
+                    ? 'neon-btn-primary'
                     : 'bg-neon-amber hover:brightness-110 text-[#04121A] shadow-glow-amber'
                 }`}
               >
-                {formTab === 'rencana' ? 'Simpan Rencana Anggaran' : 'Simpan Realisasi Pengeluaran'}
+                {isCostSubmitting ? 'Menyimpan...' : (formTab === 'rencana' ? 'Simpan Rencana Anggaran' : 'Simpan Realisasi Pengeluaran')}
               </button>
             </div>
           </form>
@@ -728,9 +738,13 @@ export default function EnvironmentalCostsView({
                               <Pencil className="h-3.5 w-3.5" />
                             </button>
                             <button
-                              onClick={() => {
+                              onClick={async () => {
                                 if (!allowedDelete) return onUnauthorizedAction("Hapus Biaya Lingkungan");
-                                onDeleteCost(c.id);
+                                try {
+                                  await onDeleteCost(c.id);
+                                } catch {
+                                  // Ditangani oleh handleGlobalError
+                                }
                               }}
                               className="p-1.5 hover:bg-neon-red/15 text-text-mid hover:text-neon-red rounded-lg transition-colors cursor-pointer"
                               title="Hapus baris biaya ini"

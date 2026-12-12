@@ -269,4 +269,21 @@ describe('Keamanan Firestore Rules Revisi 08 — Invarian Statis & Aturan Akses'
     assert.ok(auditFn.includes('d.actorRole == getUserRole()'));
     assert.ok(auditFn.includes("isBreakGlassAdmin() && d.actorRole == 'Admin'"));
   });
+
+  it('19 [Normalisasi Email & Alias Peran]. getUserRole/isBreakGlassAdmin normalisasi huruf kecil & vAuditLog menerima peran kanonik sesuai tingkat akses', () => {
+    const roleFn = extractBlock('function getUserRole()', 'function isBreakGlassAdmin()');
+    assert.ok(roleFn.includes('request.auth.token.email.lower()'));
+
+    const bgFn = extractBlock('function isBreakGlassAdmin()', 'function isAdmin()');
+    assert.ok(bgFn.includes('request.auth.token.email.lower()'));
+
+    const rolesBlock = extractBlock('match /roles/{email}', '// --- COLLECTION: audit_logs');
+    assert.ok(rolesBlock.includes('request.auth.token.email.lower() == email'));
+    assert.ok(rolesBlock.includes('email != request.auth.token.email.lower()'));
+
+    const auditFn = extractBlock('function vAuditLog()', 'function vNotification(');
+    assert.ok(auditFn.includes("isManager() && d.actorRole == 'Environment Manager'"));
+    assert.ok(auditFn.includes("d.actorRole == 'Environment Superintendent'"));
+  });
 });
+

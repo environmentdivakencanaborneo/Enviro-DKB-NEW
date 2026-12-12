@@ -601,7 +601,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         fullName: data.fullName,
         displayName: data.fullName,
         name: data.fullName,
-        email: data.email.trim(),
+        email: firebaseUser.email || data.email.trim().toLowerCase(),
         company: 'PT Diva Kencana Borneo',
         phone: data.phone || '',
         department: data.department || '',

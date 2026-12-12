@@ -349,7 +349,7 @@ export default function DocumentsView({
                  </div>
                  <div className="flex gap-2">
                    {ev.status !== 'Completed' && (
-                     <button onClick={() => onUpdateEventStatus(ev.id, {status: 'Completed'})} className="p-2.5 text-neon-green hover:bg-neon-green/10 rounded-xl transition-all cursor-pointer border border-transparent hover:border-neon-green/30" title="Tandai Selesai"><CheckSquare size={16}/></button>
+                     <button onClick={async () => { try { await onUpdateEventStatus(ev.id, {status: 'Completed'}); } catch {} }} className="p-2.5 text-neon-green hover:bg-neon-green/10 rounded-xl transition-all cursor-pointer border border-transparent hover:border-neon-green/30" title="Tandai Selesai"><CheckSquare size={16}/></button>
                    )}
                    <button onClick={() => {
                      if (!allowedDelete) return onUnauthorizedAction("Hapus Agenda");
@@ -445,10 +445,15 @@ export default function DocumentsView({
               <p className="text-xs text-text-mid mt-4 leading-relaxed">{deleteConfirm.message}</p>
               <div className="flex gap-2.5 justify-end mt-6">
                 <button onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer">Batal</button>
-                <button onClick={() => {
-                  if(deleteConfirm.type === 'document') onDeleteDocument(deleteConfirm.id);
-                  else onDeleteEvent(deleteConfirm.id);
+                <button onClick={async () => {
+                  const target = deleteConfirm;
                   setDeleteConfirm(null);
+                  try {
+                    if (target.type === 'document') await onDeleteDocument(target.id);
+                    else await onDeleteEvent(target.id);
+                  } catch {
+                    // Ditangani oleh handleGlobalError
+                  }
                 }} className="px-4 py-2.5 text-xs font-bold neon-btn-danger rounded-xl cursor-pointer">Hapus Permanen</button>
               </div>
             </div>

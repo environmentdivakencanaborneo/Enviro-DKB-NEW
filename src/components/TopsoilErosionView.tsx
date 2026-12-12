@@ -12,6 +12,7 @@ import { TopsoilErosionData } from '../types';
 import { topsoilErosionService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
+import { handleGlobalError } from '../utils/errorHandler';
 import {
   NEON_CHART,
   NEON_TOOLTIP_CONTENT_STYLE,
@@ -473,7 +474,7 @@ export default function TopsoilErosionView({
               <p className="text-xs text-text-mid">Hapus rekaman blok <strong className="text-text-hi">{deleteTarget.blockLocation}</strong> tanggal <span className="font-mono">{deleteTarget.date}</span>?</p>
               <div className="flex justify-end gap-2">
                 <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer">Batal</button>
-                <button onClick={async () => { await topsoilErosionService.delete(deleteTarget.id); setDeleteTarget(null); }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
+                <button onClick={async () => { try { await topsoilErosionService.delete(deleteTarget.id); setDeleteTarget(null); } catch (err) { handleGlobalError(err, 'Hapus Data Topsoil & Erosi'); setDeleteTarget(null); } }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
               </div>
             </div>
           </div>

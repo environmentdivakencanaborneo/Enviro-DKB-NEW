@@ -9,6 +9,7 @@ import { ProperCriteriaItem, ProperCriteriaMaster, ProperRkabData } from '../typ
 import { properCriteriaService, properRkabService } from '../services/dbService';
 import { DEFAULT_PROPER_CRITERIA } from '../data/regulations';
 import { exportToExcel } from '../services/exportService';
+import { handleGlobalError } from '../utils/errorHandler';
 import {
   ResponsiveContainer,
   BarChart,
@@ -738,7 +739,7 @@ export default function ProperRkabView({
               <p className="text-xs text-text-mid">Hapus indikator {deleteTarget.indicatorName}?</p>
               <div className="flex justify-end gap-2">
                 <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer">Batal</button>
-                <button onClick={async () => { await properRkabService.delete(deleteTarget.id); setDeleteTarget(null); }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs font-bold cursor-pointer">Hapus</button>
+                <button onClick={async () => { try { await properRkabService.delete(deleteTarget.id); setDeleteTarget(null); } catch (err) { handleGlobalError(err, 'Hapus Indikator PROPER / RKAB'); setDeleteTarget(null); } }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs font-bold cursor-pointer">Hapus</button>
               </div>
             </div>
           </div>

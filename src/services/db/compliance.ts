@@ -40,6 +40,7 @@ import {
   ReportingCalendarData,
 } from '../../types';
 import {
+  CapaSchema,
   ComplianceCalendarEventSchema,
   ComplianceMatrixSchema,
   EnvironmentalCostSchema,
@@ -470,8 +471,22 @@ export const capaService = {
     const newItem: CapaData = {
       ...item,
       id,
+      source: (item.source || '').trim().slice(0, 100) as CapaData['source'],
+      title: (item.title || '').trim().slice(0, 300),
+      status: (item.status || 'Terbuka').trim().slice(0, 50) as CapaData['status'],
+      description: (item.description || '').slice(0, 4000),
+      rootCause: item.rootCause ? item.rootCause.slice(0, 4000) : item.rootCause,
+      correctiveAction: (item.correctiveAction || '').slice(0, 4000),
+      preventiveAction: (item.preventiveAction || '').slice(0, 4000),
+      verificationNotes: item.verificationNotes ? item.verificationNotes.slice(0, 4000) : item.verificationNotes,
+      pic: (item.pic || '').trim().slice(0, 100),
       createdAt: new Date().toISOString(),
     };
+    const parseResult = CapaSchema.safeParse(newItem);
+    if (!parseResult.success) {
+      handleValidationError(parseResult.error);
+    }
+
     const batch = writeBatch(db);
     batch.set(doc(db, 'capa', id), stripUndefined({ ...newItem, ...trailCreate() }));
     auditService.addToBatch(batch, {
@@ -499,12 +514,28 @@ export const capaService = {
       updatedHistory = [...updatedHistory, historyEntry];
     }
 
-    const merged: CapaData = {
+    const rawMerged: CapaData = {
       ...oldData,
       ...item,
       id,
       history: updatedHistory,
     };
+    const merged: CapaData = {
+      ...rawMerged,
+      source: (rawMerged.source || '').trim().slice(0, 100) as CapaData['source'],
+      title: (rawMerged.title || '').trim().slice(0, 300),
+      status: (rawMerged.status || 'Terbuka').trim().slice(0, 50) as CapaData['status'],
+      description: (rawMerged.description || '').slice(0, 4000),
+      rootCause: rawMerged.rootCause ? rawMerged.rootCause.slice(0, 4000) : rawMerged.rootCause,
+      correctiveAction: (rawMerged.correctiveAction || '').slice(0, 4000),
+      preventiveAction: (rawMerged.preventiveAction || '').slice(0, 4000),
+      verificationNotes: rawMerged.verificationNotes ? rawMerged.verificationNotes.slice(0, 4000) : rawMerged.verificationNotes,
+      pic: (rawMerged.pic || '').trim().slice(0, 100),
+    };
+    const parseResult = CapaSchema.safeParse(merged);
+    if (!parseResult.success) {
+      handleValidationError(parseResult.error);
+    }
 
     const batch = writeBatch(db);
     batch.update(docRef, asUpdateData({ ...merged, ...trailUpdate() }));

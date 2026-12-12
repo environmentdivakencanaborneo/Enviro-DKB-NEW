@@ -9,6 +9,7 @@ import { AirEmissionData } from '../types';
 import { airEmissionService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
+import { handleGlobalError } from '../utils/errorHandler';
 import StatusBadge from './StatusBadge';
 import TableSkeleton from './TableSkeleton';
 import EmptyState from './EmptyState';
@@ -596,8 +597,13 @@ export default function AirEmissionView({
                 <button
                   type="button"
                   onClick={async () => {
-                    await airEmissionService.delete(deleteTarget.id);
-                    setDeleteTarget(null);
+                    try {
+                      await airEmissionService.delete(deleteTarget.id);
+                      setDeleteTarget(null);
+                    } catch (err) {
+                      handleGlobalError(err, 'Hapus Data Udara & Emisi');
+                      setDeleteTarget(null);
+                    }
                   }}
                   className="neon-btn-danger px-4 py-2 rounded-xl text-xs cursor-pointer"
                 >

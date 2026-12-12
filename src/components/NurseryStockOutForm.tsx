@@ -9,7 +9,7 @@ interface Props {
   plans: ReclamationPlan[];
   initialData?: NurseryStockOut | null;
   onClose: () => void;
-  onSubmit: (data: Omit<NurseryStockOut, 'id' | 'createdAt' | 'createdBy'>) => void;
+  onSubmit: (data: Omit<NurseryStockOut, 'id' | 'createdAt' | 'createdBy'>) => void | Promise<void>;
 }
 
 export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, initialData, onClose, onSubmit }: Props) {
@@ -28,6 +28,7 @@ export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, i
   });
   
   const [errorMsg, setErrorMsg] = useState('');
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const selectedNursery = nursery.find(n => n.id === formData.jenisBibitId);
   
@@ -35,8 +36,9 @@ export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, i
   const stokKeluar = nurseryStockOut.filter(out => out.jenisBibitId === formData.jenisBibitId && out.id !== initialData?.id).reduce((sum, out) => sum + out.jumlahKeluar, 0);
   const stokTersedia = stokMasuk - stokKeluar;
   
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     if (!selectedNursery) return;
     
     if (!formData.lokasiPenanaman.trim()) {
@@ -55,21 +57,30 @@ export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, i
       return;
     }
     
-    onSubmit({
-      tanggal: formData.tanggal,
-      jenisBibitId: selectedNursery.id,
-      namaBibit: selectedNursery.plantType,
-      species: selectedNursery.plantType,
-      jumlahKeluar: qty,
-      satuan: formData.satuan,
-      jenisTransaksi: formData.jenisTransaksi as any,
-      kapling: formData.kapling || undefined,
-      tujuan: formData.tujuan,
-      lokasiPenanaman: formData.lokasiPenanaman.trim(),
-      luasReklamasi: parseFloat(formData.luasReklamasi) || 0,
-      penanggungJawab: formData.penanggungJawab,
-      keterangan: formData.keterangan
-    });
+    try {
+      setErrorMsg('');
+      setIsSubmitting(true);
+      await onSubmit({
+        tanggal: formData.tanggal,
+        jenisBibitId: selectedNursery.id,
+        namaBibit: selectedNursery.plantType,
+        species: selectedNursery.plantType,
+        jumlahKeluar: qty,
+        satuan: formData.satuan,
+        jenisTransaksi: formData.jenisTransaksi as any,
+        kapling: formData.kapling || undefined,
+        tujuan: formData.tujuan,
+        lokasiPenanaman: formData.lokasiPenanaman.trim(),
+        luasReklamasi: parseFloat(formData.luasReklamasi) || 0,
+        penanggungJawab: formData.penanggungJawab,
+        keterangan: formData.keterangan
+      });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Gagal menyimpan transaksi bibit keluar.';
+      setErrorMsg(msg);
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (

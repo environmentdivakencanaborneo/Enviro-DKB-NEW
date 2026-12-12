@@ -13,6 +13,7 @@ import { biodiversityService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { formatConservationStatus, isProtectedConservationStatus } from '../data/regulations';
 import { todayLocalISO } from '../utils/dateUtils';
+import { handleGlobalError } from '../utils/errorHandler';
 import {
   NEON_CHART,
   NEON_TOOLTIP_CONTENT_STYLE,
@@ -500,7 +501,7 @@ export default function BiodiversityView({
               <p className="text-xs text-text-mid">Hapus data spesies <strong className="text-text-hi">{deleteTarget.speciesName}</strong> di {deleteTarget.zone}?</p>
               <div className="flex justify-end gap-2">
                 <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer">Batal</button>
-                <button onClick={async () => { await biodiversityService.delete(deleteTarget.id); setDeleteTarget(null); }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
+                <button onClick={async () => { try { await biodiversityService.delete(deleteTarget.id); setDeleteTarget(null); } catch (err) { handleGlobalError(err, 'Hapus Catatan Kehati'); setDeleteTarget(null); } }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
               </div>
             </div>
           </div>

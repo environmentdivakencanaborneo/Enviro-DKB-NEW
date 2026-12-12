@@ -16,7 +16,7 @@ import {
 import { exportToExcel } from '../services/exportService';
 import { calculateGuaranteeMetrics } from '../utils/guaranteeMetrics';
 import { daysUntilLocal, todayLocalISO } from '../utils/dateUtils';
-import { triggerToast } from '../utils/errorHandler';
+import { handleGlobalError, triggerToast } from '../utils/errorHandler';
 import {
   DEFAULT_GUARANTEE_TYPES,
   guaranteeObligationService,
@@ -276,8 +276,8 @@ export default function ReclamationGuaranteeView({
       });
       setNewTypeName('');
       triggerToast(`Instrumen "${trimmed}" ditambahkan ke master.`, 'success');
-    } catch {
-      // handled globally
+    } catch (err) {
+      handleGlobalError(err, 'Tambah Master Instrumen Jaminan');
     } finally {
       setIsSavingTypes(false);
     }
@@ -297,8 +297,8 @@ export default function ReclamationGuaranteeView({
         notes: guaranteeTypes?.notes,
       });
       triggerToast(`Instrumen "${typeName}" dihapus dari master.`, 'success');
-    } catch {
-      // handled globally
+    } catch (err) {
+      handleGlobalError(err, 'Hapus Master Instrumen Jaminan');
     } finally {
       setIsSavingTypes(false);
     }
@@ -336,8 +336,8 @@ export default function ReclamationGuaranteeView({
       }
       resetObligationForm();
       setShowObligationForm(false);
-    } catch {
-      // handled globally
+    } catch (err) {
+      handleGlobalError(err, 'Simpan Kewajiban Jaminan Tahunan');
     } finally {
       setIsSavingObligation(false);
     }
@@ -1114,6 +1114,8 @@ export default function ReclamationGuaranteeView({
                       setIsSaving(true);
                       await onDeleteGuarantee(deleteTarget.id);
                       setDeleteTarget(null);
+                    } catch {
+                      setDeleteTarget(null);
                     } finally {
                       setIsSaving(false);
                     }
@@ -1145,6 +1147,9 @@ export default function ReclamationGuaranteeView({
                       await guaranteeObligationService.delete(deleteObligationTarget.id);
                       setDeleteObligationTarget(null);
                       triggerToast('Kewajiban jaminan dihapus.', 'success');
+                    } catch (err) {
+                      handleGlobalError(err, 'Hapus Kewajiban Jaminan');
+                      setDeleteObligationTarget(null);
                     } finally {
                       setIsSavingObligation(false);
                     }

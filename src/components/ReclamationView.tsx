@@ -25,7 +25,7 @@ import {
   reclamationAssessmentService,
   reclamationCriteriaService,
 } from '../services/dbService';
-import { triggerToast } from '../utils/errorHandler';
+import { handleGlobalError, triggerToast } from '../utils/errorHandler';
 import { Landmark, ClipboardCheck, Settings2 } from 'lucide-react';
 import { 
   Plus, 
@@ -151,10 +151,12 @@ export default function ReclamationView({
   const [nStatus, setNStatus] = useState<any>('Healthy');
   const [nLoc, setNLoc] = useState('Nursery Blok A Barat');
   const [nDate, setNDate] = useState(todayLocalISO());
+  const [isNurserySubmitting, setIsNurserySubmitting] = useState(false);
 
   // PLANS STATE
   const [showPlanForm, setShowPlanForm] = useState(false);
   const [planFormError, setPlanFormError] = useState<string | null>(null);
+  const [isPlanSubmitting, setIsPlanSubmitting] = useState(false);
   const [planSearch, setPlanSearch] = useState('');
   // Forms tab switcher
   const [planFormTab, setPlanFormTab] = useState<'rencana' | 'realisasi'>('rencana');
@@ -326,8 +328,9 @@ export default function ReclamationView({
   };
 
   // Submit Nursery
-  const handleNurserySubmit = (e: React.FormEvent) => {
+  const handleNurserySubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isNurserySubmitting) return;
     const finalPlantType = nPlantType === 'Lainnya' ? (nCustomPlantType.trim() || 'Lainnya') : nPlantType;
     const payload = {
       plantType: finalPlantType,
@@ -340,19 +343,24 @@ export default function ReclamationView({
       dateIn: nDate
     };
 
-    if (editingNurseryId) {
-      if (onUpdateNursery) {
-        onUpdateNursery(editingNurseryId, payload);
+    try {
+      setIsNurserySubmitting(true);
+      if (editingNurseryId) {
+        if (onUpdateNursery) {
+          await onUpdateNursery(editingNurseryId, payload);
+        }
+        setEditingNurseryId(null);
+      } else {
+        await onAddNursery(payload);
       }
-      setEditingNurseryId(null);
-    } else {
-      onAddNursery(payload);
-    }
 
-    setShowNurseryForm(false);
-    setNCustomPlantType('');
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('coal_monitor_toast', { detail: { message: 'Data berhasil disimpan.', type: 'success' } }));
+      setShowNurseryForm(false);
+      setNCustomPlantType('');
+      triggerToast('Data berhasil disimpan.', 'success');
+    } catch {
+      // Form tetap terbuka saat gagal; pesan error ditangani global
+    } finally {
+      setIsNurserySubmitting(false);
     }
   };
 
@@ -376,8 +384,9 @@ export default function ReclamationView({
   };
 
   // Submit Plan (Rencana / Realisasi)
-  const handlePlanSubmit = (e: React.FormEvent) => {
+  const handlePlanSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isPlanSubmitting) return;
     setPlanFormError(null);
     const failPlan = (msg: string) => {
       setPlanFormError(msg);
@@ -424,36 +433,52 @@ export default function ReclamationView({
         pic: pPic.trim()
       };
 
-      if (editingPlanId) {
-        onUpdatePlan(editingPlanId, payload);
-        setEditingPlanId(null);
-      } else {
-        onAddPlan(payload);
+      try {
+        setIsPlanSubmitting(true);
+        if (editingPlanId) {
+          await onUpdatePlan(editingPlanId, payload);
+          setEditingPlanId(null);
+        } else {
+          await onAddPlan(payload);
+        }
+        setPArea('');
+        setPlanFormError(null);
+        setShowPlanForm(false);
+        triggerToast('Data rencana reklamasi berhasil disimpan.', 'success');
+      } catch (err) {
+        setPlanFormError(err instanceof Error ? err.message : 'Gagal menyimpan data rencana reklamasi.');
+      } finally {
+        setIsPlanSubmitting(false);
       }
-      setPArea('');
-      setPlanFormError(null);
-      setShowPlanForm(false);
     } else {
       if (!selectedPlanId) {
         failPlan("Silakan pilih rencana reklamasi yang akan direalisasikan.");
         return;
       }
-      onUpdatePlan(selectedPlanId, {
-        realizedSizeHa: rSize !== '' ? Number(rSize) : undefined,
-        realizedYear: rYear !== '' ? Number(rYear) : undefined,
-        realizedPlantType: rPlants || undefined,
-        realizedMethod: rMethod || undefined,
-        realizedCost: rCost !== '' ? Number(rCost) : undefined,
-        status: 'Completed' // Auto-complete the program upon recording full realization
-      });
-      setSelectedPlanId('');
-      setRSize('');
-      setRYear('');
-      setRPlants('');
-      setRMethod('');
-      setRCost('');
-      setPlanFormError(null);
-      setShowPlanForm(false);
+      try {
+        setIsPlanSubmitting(true);
+        await onUpdatePlan(selectedPlanId, {
+          realizedSizeHa: rSize !== '' ? Number(rSize) : undefined,
+          realizedYear: rYear !== '' ? Number(rYear) : undefined,
+          realizedPlantType: rPlants || undefined,
+          realizedMethod: rMethod || undefined,
+          realizedCost: rCost !== '' ? Number(rCost) : undefined,
+          status: 'Completed' // Auto-complete the program upon recording full realization
+        });
+        setSelectedPlanId('');
+        setRSize('');
+        setRYear('');
+        setRPlants('');
+        setRMethod('');
+        setRCost('');
+        setPlanFormError(null);
+        setShowPlanForm(false);
+        triggerToast('Realisasi kerja reklamasi berhasil disimpan.', 'success');
+      } catch (err) {
+        setPlanFormError(err instanceof Error ? err.message : 'Gagal menyimpan realisasi reklamasi.');
+      } finally {
+        setIsPlanSubmitting(false);
+      }
     }
   };
 
@@ -911,18 +936,16 @@ export default function ReclamationView({
                     plans={plans}
                     initialData={initialNurseryOutData}
                     onClose={() => { setShowNurseryOutForm(false); setEditingNurseryOutId(null); setInitialNurseryOutData(null); }} 
-                    onSubmit={(payload) => {
+                    onSubmit={async (payload) => {
                       if (editingNurseryOutId) {
-                        if (onUpdateNurseryStockOut) onUpdateNurseryStockOut(editingNurseryOutId, payload);
+                        if (onUpdateNurseryStockOut) await onUpdateNurseryStockOut(editingNurseryOutId, payload);
                       } else {
-                        onAddNurseryStockOut(payload);
+                        await onAddNurseryStockOut(payload);
                       }
                       setShowNurseryOutForm(false);
                       setEditingNurseryOutId(null);
                       setInitialNurseryOutData(null);
-                      if (typeof window !== 'undefined') {
-                        window.dispatchEvent(new CustomEvent('coal_monitor_toast', { detail: { message: 'Data berhasil disimpan.', type: 'success' } }));
-                      }
+                      triggerToast('Data berhasil disimpan.', 'success');
                     }}
                   />
                 </div>
@@ -1064,9 +1087,10 @@ export default function ReclamationView({
                 <button
                   id="nursery-form-submit"
                   type="submit"
-                  className="neon-btn-primary px-5 py-2.5 text-xs rounded-xl cursor-pointer"
+                  disabled={isNurserySubmitting}
+                  className="neon-btn-primary px-5 py-2.5 text-xs rounded-xl cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {editingNurseryId ? 'Update Records' : 'Simpan Records'}
+                  {isNurserySubmitting ? 'Menyimpan...' : editingNurseryId ? 'Update Records' : 'Simpan Records'}
                 </button>
               </div>
             </form>
@@ -1738,9 +1762,10 @@ export default function ReclamationView({
                 <button
                   id="plans-form-submit"
                   type="submit"
-                  className="px-5 py-2.5 neon-btn-primary text-xs cursor-pointer"
+                  disabled={isPlanSubmitting}
+                  className="px-5 py-2.5 neon-btn-primary text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  {planFormTab === 'rencana' ? (editingPlanId ? 'Update Target Rencana' : 'Daftarkan Target Rencana') : 'Simpan Realisasi Aktual'}
+                  {isPlanSubmitting ? 'Menyimpan...' : planFormTab === 'rencana' ? (editingPlanId ? 'Update Target Rencana' : 'Daftarkan Target Rencana') : 'Simpan Realisasi Aktual'}
                 </button>
               </div>
             </form>
@@ -2688,8 +2713,8 @@ export default function ReclamationView({
                         });
                         triggerToast('Master kriteria reklamasi disimpan.', 'success');
                         setShowCriteriaEditor(false);
-                      } catch {
-                        // handled globally
+                      } catch (err) {
+                        handleGlobalError(err, 'Simpan Master Kriteria Reklamasi');
                       } finally {
                         setIsSavingCriteria(false);
                       }
@@ -2767,8 +2792,8 @@ export default function ReclamationView({
                   }
                   resetAssessmentForm();
                   setShowAssessmentForm(false);
-                } catch {
-                  // handled globally
+                } catch (err) {
+                  handleGlobalError(err, 'Simpan Penilaian Reklamasi');
                 } finally {
                   setIsSavingAssessment(false);
                 }
@@ -3071,6 +3096,9 @@ export default function ReclamationView({
                           await reclamationAssessmentService.delete(deleteAssessmentTarget.id);
                           setDeleteAssessmentTarget(null);
                           triggerToast('Penilaian reklamasi dihapus.', 'success');
+                        } catch (err) {
+                          handleGlobalError(err, 'Hapus Penilaian Reklamasi');
+                          setDeleteAssessmentTarget(null);
                         } finally {
                           setIsSavingAssessment(false);
                         }

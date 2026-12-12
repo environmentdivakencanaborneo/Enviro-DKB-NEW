@@ -9,6 +9,7 @@ import { AmdTreatmentData } from '../types';
 import { amdTreatmentService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
+import { handleGlobalError } from '../utils/errorHandler';
 import StatusBadge from './StatusBadge';
 import TableSkeleton from './TableSkeleton';
 import EmptyState from './EmptyState';
@@ -632,8 +633,13 @@ export default function AmdTreatmentView({
                 <button
                   type="button"
                   onClick={async () => {
-                    await amdTreatmentService.delete(deleteTarget.id);
-                    setDeleteTarget(null);
+                    try {
+                      await amdTreatmentService.delete(deleteTarget.id);
+                      setDeleteTarget(null);
+                    } catch (err) {
+                      handleGlobalError(err, 'Hapus Data Treatment AAT');
+                      setDeleteTarget(null);
+                    }
                   }}
                   className="neon-btn-danger px-4 py-2 rounded-xl text-xs cursor-pointer"
                 >

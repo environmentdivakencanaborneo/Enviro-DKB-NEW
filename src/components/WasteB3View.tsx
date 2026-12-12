@@ -59,7 +59,7 @@ import {
   compareLatestFirst,
   compareCreatedAtFirst,
 } from '../utils/dateUtils';
-import { triggerToast } from '../utils/errorHandler';
+import { handleGlobalError, triggerToast } from '../utils/errorHandler';
 import StatusBadge from './StatusBadge';
 import EmptyState from './EmptyState';
 import {
@@ -2229,8 +2229,12 @@ export default function WasteB3View({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await wasteStorageRuleService.delete(r.id);
-                                  triggerToast('Aturan masa simpan dihapus.', 'info');
+                                  try {
+                                    await wasteStorageRuleService.delete(r.id);
+                                    triggerToast('Aturan masa simpan dihapus.', 'info');
+                                  } catch (err) {
+                                    handleGlobalError(err, 'Hapus Aturan Masa Simpan LB3');
+                                  }
                                 }}
                                 className="p-1.5 text-neon-red bg-neon-red/10 rounded-lg cursor-pointer"
                               >
@@ -2362,8 +2366,12 @@ export default function WasteB3View({
                               <button
                                 type="button"
                                 onClick={async () => {
-                                  await tpsLocationService.delete(t.id);
-                                  triggerToast('Master TPS dihapus.', 'info');
+                                  try {
+                                    await tpsLocationService.delete(t.id);
+                                    triggerToast('Master TPS dihapus.', 'info');
+                                  } catch (err) {
+                                    handleGlobalError(err, 'Hapus Master TPS LB3');
+                                  }
                                 }}
                                 className="p-1.5 text-neon-red bg-neon-red/10 rounded-lg cursor-pointer"
                               >

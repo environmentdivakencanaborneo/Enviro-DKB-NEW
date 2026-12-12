@@ -185,6 +185,8 @@ export default function MonitoringView({
   const [wMonitoringType, setWMonitoringType] = useState<'Harian' | 'Bulanan'>('Harian');
   const [wPhoto, setWPhoto] = useState<CompressedPhotoData | null>(null);
   const [isPhotoLoading, setIsPhotoLoading] = useState(false);
+  const [isWaterSubmitting, setIsWaterSubmitting] = useState(false);
+  const [waterFormError, setWaterFormError] = useState<string | null>(null);
 
   // Lazy Photo Preview Modal State
   const [photoPreviewItem, setPhotoPreviewItem] = useState<WastewaterData | null>(null);
@@ -194,6 +196,8 @@ export default function MonitoringView({
   // SURFACE WATER STATE
   const [editingSurfaceWaterId, setEditingSurfaceWaterId] = useState<string | null>(null);
   const [showSurfaceForm, setShowSurfaceForm] = useState(false);
+  const [isSurfaceSubmitting, setIsSurfaceSubmitting] = useState(false);
+  const [isRainSubmitting, setIsRainSubmitting] = useState(false);
   const [surfaceFilterLoc, setSurfaceFilterLoc] = useState('');
   const [surfaceFilterStatus, setSurfaceFilterStatus] = useState('');
   
@@ -386,24 +390,55 @@ export default function MonitoringView({
     [standards, internalThresholds, wDate, wLoc, wLocationCode, wPhNum, wTssNum, wDebitNum, wFeNum, wMnNum, wUnitMap]
   );
 
-  // Duplicate check for Daily ('Harian'): (date, locationCode) must be unique
-  const duplicateDailyRecord = useMemo(() => {
-    if (wMonitoringType !== 'Harian' || !wDate || !wLocationCode) return null;
-    return (
-      wastewater.find((w) => {
-        if (editingWaterId && w.id === editingWaterId) return false;
-        const type = w.monitoringType ?? 'Harian';
-        if (type !== 'Harian') return false;
-        const match =
-          (w.locationCode && w.locationCode === wLocationCode) ||
-          (!w.locationCode &&
-            (w.location === wLocationCode || w.location.includes(`(${wLocationCode})`)));
-        return w.date === wDate && match;
-      }) || null
-    );
+  const normalizeHHmm = (raw?: string): string => {
+    const t = (raw || '08:00').trim();
+    const m = t.match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return t;
+    return `${m[1].padStart(2, '0')}:${m[2]}`;
+  };
+
+  // All Daily ('Harian') records on the same (date, locationCode)
+  const sameDayDailyRecords = useMemo(() => {
+    if (wMonitoringType !== 'Harian' || !wDate || !wLocationCode) return [];
+    return wastewater.filter((w) => {
+      if (editingWaterId && w.id === editingWaterId) return false;
+      const type = w.monitoringType ?? 'Harian';
+      if (type !== 'Harian') return false;
+      const match =
+        (w.locationCode && w.locationCode === wLocationCode) ||
+        (!w.locationCode &&
+          (w.location === wLocationCode || w.location.includes(`(${wLocationCode})`)));
+      return w.date === wDate && match;
+    });
   }, [wMonitoringType, wDate, wLocationCode, wastewater, editingWaterId]);
 
+  // Exact duplicate check for Daily ('Harian'): (date, locationCode, sampleTime)
+  const duplicateDailyRecord = useMemo(() => {
+    if (sameDayDailyRecords.length === 0) return null;
+    const targetTime = normalizeHHmm(wSampleTime);
+    return (
+      sameDayDailyRecords.find((w) => normalizeHHmm(w.sampleTime) === targetTime) || null
+    );
+  }, [sameDayDailyRecords, wSampleTime]);
+
   const isDuplicateDaily = Boolean(duplicateDailyRecord);
+
+  const getNextAvailableSampleTime = (baseTime: string): string => {
+    const usedTimes = new Set(sameDayDailyRecords.map((w) => normalizeHHmm(w.sampleTime)));
+    const normalized = normalizeHHmm(baseTime);
+    const match = normalized.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
+    const totalMins = match ? Number(match[1]) * 60 + Number(match[2]) : 8 * 60;
+    for (let i = 1; i <= 1440; i += 1) {
+      const candidateMins = (totalMins + i) % 1440;
+      const hh = String(Math.floor(candidateMins / 60)).padStart(2, '0');
+      const mm = String(candidateMins % 60).padStart(2, '0');
+      const candidate = `${hh}:${mm}`;
+      if (!usedTimes.has(candidate)) {
+        return candidate;
+      }
+    }
+    return normalized;
+  };
 
   // Set of duplicate Daily keys for legacy data badges in table
   const duplicateDailyKeys = useMemo(() => {
@@ -545,11 +580,13 @@ export default function MonitoringView({
             });
           }
         })
+        .catch(() => {})
         .finally(() => {
           setIsPhotoLoading(false);
         });
     }
 
+    setWaterFormError(null);
     setShowWaterForm(true);
   };
 
@@ -577,6 +614,8 @@ export default function MonitoringView({
     setWCorrectionReason('');
     setWMonitoringType('Harian');
     setWPhoto(null);
+    setWaterFormError(null);
+    setIsWaterSubmitting(false);
     setEditingWaterId(null);
   };
 
@@ -626,8 +665,9 @@ export default function MonitoringView({
     swFeNum !== null && swFeNum >= 0 &&
     swMnNum !== null && swMnNum >= 0;
 
-  const handleSurfaceSubmit = (e: React.FormEvent) => {
+  const handleSurfaceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSurfaceSubmitting) return;
     if (!swOfficer.trim()) {
       triggerToast('Masukkan nama petugas sampling.', 'warning');
       return;
@@ -660,17 +700,22 @@ export default function MonitoringView({
         : {}),
     };
 
-    if (editingSurfaceWaterId) {
-      if (onUpdateSurfaceWater) {
-        onUpdateSurfaceWater(editingSurfaceWaterId, payload);
+    try {
+      setIsSurfaceSubmitting(true);
+      if (editingSurfaceWaterId) {
+        if (onUpdateSurfaceWater) {
+          await onUpdateSurfaceWater(editingSurfaceWaterId, payload);
+        }
+      } else {
+        await onAddSurfaceWater(payload);
       }
-      setEditingSurfaceWaterId(null);
-    } else {
-      onAddSurfaceWater(payload);
+      resetSurfaceWaterForm();
+      setShowSurfaceForm(false);
+    } catch {
+      // Error toast ditampilkan oleh handleGlobalError di App.tsx; biarkan form terbuka.
+    } finally {
+      setIsSurfaceSubmitting(false);
     }
-
-    resetSurfaceWaterForm();
-    setShowSurfaceForm(false);
   };
 
   const startEditRain = (item: RainfallData) => {
@@ -689,23 +734,41 @@ export default function MonitoringView({
   // Submit water
   const handleWaterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!wOfficer.trim()) {
-      triggerToast('Masukkan nama petugas sampling.', 'warning');
+    setWaterFormError(null);
+
+    if (wOfficer.trim().length < 2) {
+      const msg = 'Masukkan nama petugas sampling (minimal 2 karakter).';
+      setWaterFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
 
     if (!areAllNumbersFilledAndFinite) {
-      triggerToast('Semua parameter angka (pH, TSS, Debit, Fe, Mn) wajib diisi dengan nilai numerik valid.', 'warning');
+      const msg = 'Semua parameter angka (pH 0–14, TSS, Debit, Fe, Mn) wajib diisi dengan nilai numerik valid.';
+      setWaterFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+
+    const normalizedTime = normalizeHHmm(wSampleTime);
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(normalizedTime)) {
+      const msg = 'Format Jam Sampling (WITA) harus HH:mm 24 jam (contoh: 08:30).';
+      setWaterFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
 
     if (editingWaterId && !wCorrectionReason.trim()) {
-      triggerToast('Alasan koreksi wajib diisi saat memperbarui data sampling air limbah.', 'warning');
+      const msg = 'Alasan koreksi wajib diisi saat memperbarui data sampling air limbah.';
+      setWaterFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
 
     if (isDuplicateDaily) {
-      triggerToast(`Data harian titik ${wLocationCode} tanggal ${formatIndoDate(wDate)} sudah ada. Edit data yang ada.`, 'warning');
+      const msg = `Data harian titik ${wLocationCode} tanggal ${formatIndoDate(wDate)} jam ${normalizedTime} sudah ada. Ubah jam sampling atau klik "Perbarui Data yang Ada".`;
+      setWaterFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
 
@@ -714,7 +777,7 @@ export default function MonitoringView({
       location: wLoc,
       locationCode: wLocationCode,
       wastewaterSource: wSource.trim(),
-      sampleTime: wSampleTime,
+      sampleTime: normalizedTime,
       weather: wWeather,
       officer: wOfficer.trim(),
       ph: wPhNum!,
@@ -732,11 +795,12 @@ export default function MonitoringView({
     const photoPayload = wPhoto
       ? {
           ...wPhoto,
-          takenAt: `${wDate} ${wSampleTime}`,
+          takenAt: `${wDate} ${normalizedTime}`,
         }
       : null;
 
     try {
+      setIsWaterSubmitting(true);
       if (editingWaterId) {
         if (onUpdateWastewater) {
           await onUpdateWastewater(editingWaterId, payload, photoPayload);
@@ -746,14 +810,18 @@ export default function MonitoringView({
       }
       resetWaterForm();
       setShowWaterForm(false);
-    } catch {
-      // Handled by service
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Gagal menyimpan data pengujian air limbah.';
+      setWaterFormError(errMsg);
+    } finally {
+      setIsWaterSubmitting(false);
     }
   };
 
   // Submit rain
-  const handleRainSubmit = (e: React.FormEvent) => {
+  const handleRainSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isRainSubmitting) return;
     const rRainfallNum = parseStrictNumber(rRainfallStr);
     if (rRainfallNum === null || rRainfallNum < 0) {
       triggerToast('Volume curah hujan (mm) wajib diisi dengan angka valid (>= 0).', 'warning');
@@ -782,19 +850,25 @@ export default function MonitoringView({
       notes: rNotes
     };
 
-    if (editingRainId) {
-      if (onUpdateRainfall) {
-        onUpdateRainfall(editingRainId, payload);
+    try {
+      setIsRainSubmitting(true);
+      if (editingRainId) {
+        if (onUpdateRainfall) {
+          await onUpdateRainfall(editingRainId, payload);
+        }
+        setEditingRainId(null);
+      } else {
+        await onAddRainfall(payload);
       }
-      setEditingRainId(null);
-    } else {
-      onAddRainfall(payload);
+      setRNotes('');
+      setRRainfallStr('');
+      setRWeather('Clear');
+      setShowRainForm(false);
+    } catch {
+      // Error toast ditampilkan oleh handleGlobalError di App.tsx; biarkan form terbuka.
+    } finally {
+      setIsRainSubmitting(false);
     }
-
-    setRNotes('');
-    setRRainfallStr('');
-    setRWeather('Clear');
-    setShowRainForm(false);
   };
 
   // Surface Water Months & Statistics
@@ -1554,18 +1628,40 @@ export default function MonitoringView({
                 )}
               </div>
 
-              {/* Duplicate Warning Alert */}
+              {/* Non-blocking Info Alert when same day has records at other hours */}
+              {!isDuplicateDaily && sameDayDailyRecords.length > 0 && (
+                <div className="p-3 rounded-xl bg-neon-cyan/10 border border-neon-cyan/30 text-neon-cyan text-xs flex flex-wrap items-center justify-between gap-2 font-medium">
+                  <span>
+                    Sudah ada {sameDayDailyRecords.length} catatan harian di titik{' '}
+                    <strong className="font-mono">{wLocationCode}</strong> tanggal{' '}
+                    <strong className="font-mono">{formatIndoDate(wDate)}</strong> (Jam{' '}
+                    <span className="font-mono">
+                      {sameDayDailyRecords.map((r) => normalizeHHmm(r.sampleTime)).join(', ')}
+                    </span>
+                    ). Menyimpan dengan jam <strong className="font-mono">{normalizeHHmm(wSampleTime)}</strong> akan menambah entri baru.
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => startEditWater(sameDayDailyRecords[0])}
+                    className="px-2.5 py-1 rounded-lg bg-bg-2/80 hover:bg-bg-1 border border-border-subtle text-text-hi font-semibold text-[11px] cursor-pointer transition-colors"
+                  >
+                    Edit Data Jam {normalizeHHmm(sameDayDailyRecords[0].sampleTime)}
+                  </button>
+                </div>
+              )}
+
+              {/* Duplicate Warning Alert (exact same date, location, and sampleTime) */}
               {isDuplicateDaily && duplicateDailyRecord && (
                 <div className="p-3.5 rounded-xl bg-neon-amber/10 border border-neon-amber/35 text-neon-amber text-xs space-y-2.5 font-medium">
                   <div className="flex items-start gap-2.5">
                     <AlertTriangle className="h-5 w-5 shrink-0 text-neon-amber mt-0.5" />
                     <div className="space-y-1">
-                      <span className="font-bold block">Peringatan Duplikasi Data Harian:</span>
+                      <span className="font-bold block">Data Harian Jam {normalizeHHmm(wSampleTime)} Sudah Ada:</span>
                       <span className="block">
                         Data harian titik <strong className="font-mono">{wLocationCode}</strong> tanggal{' '}
-                        <strong className="font-mono">{formatIndoDate(wDate)}</strong> sudah ada (Jam{' '}
-                        <span className="font-mono">{duplicateDailyRecord.sampleTime || '-'}</span> • Petugas:{' '}
-                        {duplicateDailyRecord.officer || '-'}).
+                        <strong className="font-mono">{formatIndoDate(wDate)}</strong> jam{' '}
+                        <strong className="font-mono">{normalizeHHmm(duplicateDailyRecord.sampleTime)}</strong> sudah tercatat (Petugas:{' '}
+                        {duplicateDailyRecord.officer || '-'}). Anda dapat memperbarui data tersebut atau mengubah jam sampling untuk menambah entri baru.
                       </span>
                     </div>
                   </div>
@@ -1575,6 +1671,7 @@ export default function MonitoringView({
                       type="button"
                       onClick={() => {
                         setEditingWaterId(duplicateDailyRecord.id);
+                        setWaterFormError(null);
                         if (!wCorrectionReason.trim()) {
                           setWCorrectionReason('Pembaruan hasil pengujian harian');
                         }
@@ -1603,6 +1700,19 @@ export default function MonitoringView({
                       className="px-3 py-1.5 rounded-lg bg-neon-amber/20 hover:bg-neon-amber/30 border border-neon-amber/40 text-neon-amber font-bold text-[11px] cursor-pointer transition-colors"
                     >
                       Perbarui Data yang Ada dengan Nilai Ini
+                    </button>
+                    <button
+                      id="water-dup-next-time-btn"
+                      type="button"
+                      onClick={() => {
+                        const nextTime = getNextAvailableSampleTime(wSampleTime);
+                        setWSampleTime(nextTime);
+                        setWaterFormError(null);
+                        triggerToast(`Jam sampling diubah ke ${nextTime} WITA untuk entri baru.`, 'info');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-neon-cyan/15 hover:bg-neon-cyan/25 border border-neon-cyan/35 text-neon-cyan font-bold text-[11px] cursor-pointer transition-colors"
+                    >
+                      Gunakan Jam Berikutnya &amp; Simpan Baru
                     </button>
                     <button
                       id="water-dup-load-existing-btn"
@@ -1642,38 +1752,61 @@ export default function MonitoringView({
                 <p className="text-[11px] text-text-mid">{waterEval.evaluationReason}</p>
               </div>
 
+              {waterFormError && (
+                <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-neon-red text-xs flex items-start gap-2 font-medium">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{waterFormError}</span>
+                </div>
+              )}
+
               {/* Actions */}
-              <div className="flex items-center justify-end gap-3.5 pt-3 border-t border-border-subtle">
-                <button
-                  id="water-form-cancel"
-                  type="button"
-                  onClick={() => {
-                    setShowWaterForm(false);
-                    resetWaterForm();
-                  }}
-                  className="px-4 py-2 text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  id="water-form-submit"
-                  type="submit"
-                  disabled={!areAllNumbersFilledAndFinite || !wOfficer.trim() || isDuplicateDaily || !wDate || !wLocationCode}
-                  className={`px-5 py-2.5 text-xs rounded-xl transition-all ${
-                    !areAllNumbersFilledAndFinite || !wOfficer.trim() || isDuplicateDaily || !wDate || !wLocationCode
-                      ? 'bg-bg-2 text-text-low border border-border-subtle cursor-not-allowed opacity-60 font-bold'
-                      : 'neon-btn-primary cursor-pointer'
-                  }`}
-                  title={
-                    !areAllNumbersFilledAndFinite
-                      ? 'Lengkapi semua parameter angka sebelum menyimpan'
-                      : isDuplicateDaily
-                      ? 'Data harian untuk titik dan tanggal ini sudah ada'
-                      : 'Simpan catatan pengujian'
-                  }
-                >
-                  {editingWaterId ? 'Update Records' : 'Simpan Records'}
-                </button>
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border-subtle">
+                <div className="text-[11px] text-text-low">
+                  {!wDate && 'Tanggal sampling wajib diisi. '}
+                  {!wLocationCode && 'Titik sampling wajib dipilih. '}
+                  {wOfficer.trim().length < 2 && 'Nama petugas minimal 2 karakter. '}
+                  {!areAllNumbersFilledAndFinite && 'Lengkapi pH (0–14), TSS, Debit, Fe, dan Mn dengan angka valid. '}
+                  {isDuplicateDaily && 'Jam sampling sama dengan data yang ada — ubah jam atau pilih Perbarui Data.'}
+                </div>
+                <div className="flex items-center justify-end gap-3.5 ml-auto">
+                  <button
+                    id="water-form-cancel"
+                    type="button"
+                    onClick={() => {
+                      setShowWaterForm(false);
+                      resetWaterForm();
+                    }}
+                    className="px-4 py-2 text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
+                  >
+                    Batal
+                  </button>
+                  <button
+                    id="water-form-submit"
+                    type="submit"
+                    disabled={isWaterSubmitting || !areAllNumbersFilledAndFinite || wOfficer.trim().length < 2 || isDuplicateDaily || !wDate || !wLocationCode}
+                    className={`px-5 py-2.5 text-xs rounded-xl transition-all flex items-center gap-2 ${
+                      isWaterSubmitting || !areAllNumbersFilledAndFinite || wOfficer.trim().length < 2 || isDuplicateDaily || !wDate || !wLocationCode
+                        ? 'bg-bg-2 text-text-low border border-border-subtle cursor-not-allowed opacity-60 font-bold'
+                        : 'neon-btn-primary cursor-pointer'
+                    }`}
+                    title={
+                      !areAllNumbersFilledAndFinite
+                        ? 'Lengkapi semua parameter angka sebelum menyimpan'
+                        : isDuplicateDaily
+                        ? 'Data harian untuk titik, tanggal, dan jam ini sudah ada'
+                        : 'Simpan catatan pengujian'
+                    }
+                  >
+                    {isWaterSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {isWaterSubmitting
+                      ? editingWaterId
+                        ? 'Memperbarui...'
+                        : 'Menyimpan...'
+                      : editingWaterId
+                      ? 'Update Records'
+                      : 'Simpan Records'}
+                  </button>
+                </div>
               </div>
             </form>
           )}
@@ -2278,14 +2411,18 @@ export default function MonitoringView({
                 </button>
                 <button
                   type="submit"
-                  disabled={!areAllSurfaceNumbersValid || !swOfficer.trim()}
+                  disabled={isSurfaceSubmitting || !areAllSurfaceNumbersValid || !swOfficer.trim()}
                   className={`px-5 py-2 rounded-xl text-xs ${
-                    !areAllSurfaceNumbersValid || !swOfficer.trim()
+                    isSurfaceSubmitting || !areAllSurfaceNumbersValid || !swOfficer.trim()
                       ? 'bg-bg-2 text-text-low border border-border-subtle cursor-not-allowed opacity-60 font-bold'
                       : 'neon-btn-primary cursor-pointer'
                   }`}
                 >
-                  {editingSurfaceWaterId ? 'Perbarui Data Air Permukaan' : 'Simpan Data Air Permukaan'}
+                  {isSurfaceSubmitting
+                    ? 'Menyimpan...'
+                    : editingSurfaceWaterId
+                      ? 'Perbarui Data Air Permukaan'
+                      : 'Simpan Data Air Permukaan'}
                 </button>
               </div>
             </form>
@@ -2709,8 +2846,13 @@ export default function MonitoringView({
                 >
                   Batal
                 </button>
-                <button id="rain-form-submit" type="submit" className="neon-btn-primary px-5 py-2.5 text-xs rounded-xl cursor-pointer">
-                  {editingRainId ? 'Update Records' : 'Simpan Records'}
+                <button
+                  id="rain-form-submit"
+                  type="submit"
+                  disabled={isRainSubmitting}
+                  className="neon-btn-primary px-5 py-2.5 text-xs rounded-xl cursor-pointer disabled:opacity-50"
+                >
+                  {isRainSubmitting ? 'Menyimpan...' : editingRainId ? 'Update Records' : 'Simpan Records'}
                 </button>
               </div>
             </form>

@@ -128,13 +128,17 @@ export default function App() {
       setAuthorityAlert((current) => (current === actionDesc ? null : current));
     }, 6000);
 
-    notificationService.add({
-      type: 'Warning',
-      category: 'Permit',
-      title: 'Akses Terbatas',
-      message: `Gagal memproses "${actionDesc}": Akun dengan peran ${profile?.role || 'Viewer'} tidak memiliki wewenang memodifikasi database tambang.`,
-      createdBy: user?.email || 'system',
-    });
+    if (hasWriteAuthority) {
+      notificationService
+        .add({
+          type: 'Warning',
+          category: 'Permit',
+          title: 'Akses Terbatas',
+          message: `Gagal memproses "${actionDesc}": Akun dengan peran ${profile?.role || 'Viewer'} tidak memiliki wewenang memodifikasi database tambang.`,
+          createdBy: user?.email || 'system',
+        })
+        .catch(() => {});
+    }
   };
 
   const wasteLedger = useMemo(() => {

@@ -95,6 +95,14 @@ export const waterQualityService = {
     item: Omit<WastewaterData, 'id' | 'status'>,
     photo?: PhotoUploadInput | null
   ): Promise<WastewaterData> => {
+    const normalizeSampleTime = (raw?: string): string => {
+      const t = (raw || '08:00').trim();
+      const m = t.match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return t;
+      return `${m[1].padStart(2, '0')}:${m[2]}`;
+    };
+    const normalizedTime = normalizeSampleTime(item.sampleTime);
+
     if ((item.monitoringType || 'Harian') === 'Harian' && item.locationCode) {
       const dupQuery = query(
         collection(db, 'wastewater'),
@@ -105,12 +113,13 @@ export const waterQualityService = {
         const data = d.data() as Partial<WastewaterData>;
         return (
           (data.monitoringType ?? 'Harian') === 'Harian' &&
-          data.locationCode === item.locationCode
+          data.locationCode === item.locationCode &&
+          normalizeSampleTime(data.sampleTime) === normalizedTime
         );
       });
       if (hasDup) {
         throw new Error(
-          `Data harian titik ${item.locationCode} tanggal ${item.date} sudah ada. Edit data yang ada.`
+          `Data harian titik ${item.locationCode} tanggal ${item.date} jam ${normalizedTime} sudah ada. Ubah jam sampling atau edit data yang ada.`
         );
       }
     }
@@ -136,7 +145,7 @@ export const waterQualityService = {
         id,
         {
           ...photo,
-          takenAt: photo.takenAt || `${item.date} ${item.sampleTime || '08:00'}`,
+          takenAt: photo.takenAt || `${item.date} ${normalizedTime}`,
         },
         item.officer
       );
@@ -144,21 +153,28 @@ export const waterQualityService = {
 
     const hasPhoto = Boolean(uploadedPhotoDoc);
     const serverEvalActive = getCachedFeatureFlags().serverEvaluation;
+    const sanitizedBase = {
+      ...item,
+      location: (item.location || '').trim().slice(0, 150),
+      officer: (item.officer || '').trim().slice(0, 100),
+      wastewaterSource: item.wastewaterSource ? item.wastewaterSource.trim().slice(0, 150) : undefined,
+      sampleTime: item.sampleTime ? normalizedTime : undefined,
+    };
     const newItem: WastewaterData = serverEvalActive
       ? {
-          ...item,
+          ...sanitizedBase,
           id,
           hasPhoto,
         }
       : {
-          ...item,
+          ...sanitizedBase,
           id,
           status,
           evaluationStatus: evalRes.overall,
-          evaluationReason: evalRes.evaluationReason,
-          standardBasis: evalRes.standardsBasis,
+          evaluationReason: evalRes.evaluationReason ? evalRes.evaluationReason.slice(0, 1000) : undefined,
+          standardBasis: evalRes.standardsBasis ? evalRes.standardsBasis.slice(0, 400) : undefined,
           hasPhoto,
-          standardId: evalCtx.standardId,
+          standardId: evalCtx.standardId ? evalCtx.standardId.slice(0, 128) : undefined,
           standardSnapshot: evalCtx.standardSnapshot,
         };
 
@@ -262,9 +278,17 @@ export const waterQualityService = {
     if (!snap.exists()) throw new Error('Data tidak ditemukan');
     const oldData = snap.data() as WastewaterData;
 
+    const normalizeSampleTime = (raw?: string): string => {
+      const t = (raw || '08:00').trim();
+      const m = t.match(/^(\d{1,2}):(\d{2})$/);
+      if (!m) return t;
+      return `${m[1].padStart(2, '0')}:${m[2]}`;
+    };
+
     const targetDate = item.date ?? oldData.date;
     const targetLocCode = item.locationCode ?? oldData.locationCode;
     const targetType = item.monitoringType ?? oldData.monitoringType ?? 'Harian';
+    const targetTime = normalizeSampleTime(item.sampleTime ?? oldData.sampleTime);
 
     if (targetType === 'Harian' && targetLocCode) {
       const dupQuery = query(
@@ -277,12 +301,13 @@ export const waterQualityService = {
         const data = d.data() as Partial<WastewaterData>;
         return (
           (data.monitoringType ?? 'Harian') === 'Harian' &&
-          data.locationCode === targetLocCode
+          data.locationCode === targetLocCode &&
+          normalizeSampleTime(data.sampleTime) === targetTime
         );
       });
       if (otherDups.length > 0) {
         throw new Error(
-          `Data harian titik ${targetLocCode} tanggal ${targetDate} sudah ada. Edit data yang ada.`
+          `Data harian titik ${targetLocCode} tanggal ${targetDate} jam ${targetTime} sudah ada. Ubah jam sampling atau edit data yang ada.`
         );
       }
     }
@@ -299,7 +324,7 @@ export const waterQualityService = {
           id,
           {
             ...photo,
-            takenAt: photo.takenAt || `${targetDate} ${item.sampleTime || oldData.sampleTime || '08:00'}`,
+            takenAt: photo.takenAt || `${targetDate} ${targetTime}`,
           },
           item.officer || oldData.officer
         );
@@ -308,7 +333,14 @@ export const waterQualityService = {
       }
     }
 
-    const merged = { ...oldData, ...item, id, hasPhoto };
+    const mergedRaw = { ...oldData, ...item, id, hasPhoto };
+    const merged = {
+      ...mergedRaw,
+      location: (mergedRaw.location || '').trim().slice(0, 150),
+      officer: (mergedRaw.officer || '').trim().slice(0, 100),
+      wastewaterSource: mergedRaw.wastewaterSource ? mergedRaw.wastewaterSource.trim().slice(0, 150) : undefined,
+      sampleTime: mergedRaw.sampleTime ? targetTime : undefined,
+    };
     const evalCtx = await getEvaluationContext('air_limbah', {
       locationCode: merged.locationCode,
       sampleDate: merged.date,
@@ -327,9 +359,9 @@ export const waterQualityService = {
           ...merged,
           status: evalRes.legacyStatus,
           evaluationStatus: evalRes.overall,
-          evaluationReason: evalRes.evaluationReason,
-          standardBasis: evalRes.standardsBasis,
-          standardId: evalCtx.standardId,
+          evaluationReason: evalRes.evaluationReason ? evalRes.evaluationReason.slice(0, 1000) : undefined,
+          standardBasis: evalRes.standardsBasis ? evalRes.standardsBasis.slice(0, 400) : undefined,
+          standardId: evalCtx.standardId ? evalCtx.standardId.slice(0, 128) : undefined,
           standardSnapshot: evalCtx.standardSnapshot,
         };
 
@@ -411,18 +443,24 @@ export const surfaceWaterService = {
     const status = evalRes.legacyStatus;
     const id = `SW-${crypto.randomUUID()}`;
 
+    const sanitizedBase = {
+      ...item,
+      location: (item.location || '').trim().slice(0, 150),
+      officer: (item.officer || '').trim().slice(0, 100),
+      correctionReason: item.correctionReason ? item.correctionReason.trim().slice(0, 500) : undefined,
+    };
     const serverEvalActive = getCachedFeatureFlags().serverEvaluation;
     const newItem: SurfaceWaterData = serverEvalActive
-      ? { ...item, id, kelasAir }
+      ? { ...sanitizedBase, id, kelasAir }
       : {
-          ...item,
+          ...sanitizedBase,
           id,
           kelasAir,
           status,
           evaluationStatus: evalRes.overall,
-          evaluationReason: evalRes.evaluationReason,
-          standardBasis: evalRes.standardsBasis,
-          standardId: evalCtx.standardId,
+          evaluationReason: evalRes.evaluationReason ? evalRes.evaluationReason.slice(0, 1000) : undefined,
+          standardBasis: evalRes.standardsBasis ? evalRes.standardsBasis.slice(0, 400) : undefined,
+          standardId: evalCtx.standardId ? evalCtx.standardId.slice(0, 128) : undefined,
           standardSnapshot: evalCtx.standardSnapshot,
         };
 
@@ -516,17 +554,23 @@ export const surfaceWaterService = {
       kelasAir,
       unitMap: merged.unitMap,
     });
+    const sanitizedMerged: SurfaceWaterData = {
+      ...merged,
+      location: (merged.location || '').trim().slice(0, 150),
+      officer: (merged.officer || '').trim().slice(0, 100),
+      correctionReason: merged.correctionReason ? merged.correctionReason.trim().slice(0, 500) : undefined,
+    };
     const serverEvalActive = getCachedFeatureFlags().serverEvaluation;
     const updatedItem: SurfaceWaterData = serverEvalActive
-      ? { ...merged, kelasAir }
+      ? { ...sanitizedMerged, kelasAir }
       : {
-          ...merged,
+          ...sanitizedMerged,
           kelasAir,
           status: evalRes.legacyStatus,
           evaluationStatus: evalRes.overall,
-          evaluationReason: evalRes.evaluationReason,
-          standardBasis: evalRes.standardsBasis,
-          standardId: evalCtx.standardId,
+          evaluationReason: evalRes.evaluationReason ? evalRes.evaluationReason.slice(0, 1000) : undefined,
+          standardBasis: evalRes.standardsBasis ? evalRes.standardsBasis.slice(0, 400) : undefined,
+          standardId: evalCtx.standardId ? evalCtx.standardId.slice(0, 128) : undefined,
           standardSnapshot: evalCtx.standardSnapshot,
         };
 
@@ -820,17 +864,25 @@ export const domesticWastewaterService = {
       sampleDate: item.date,
       unitMap: item.unitMap,
     });
+    const sanitizedBase = {
+      ...item,
+      facilityName: (item.facilityName || '').trim().slice(0, 150),
+      locationCode: item.locationCode ? item.locationCode.trim().slice(0, 50) : item.locationCode,
+      officer: (item.officer || '').trim().slice(0, 100),
+      correctionReason: item.correctionReason ? item.correctionReason.trim().slice(0, 500) : item.correctionReason,
+      notes: item.notes ? item.notes.slice(0, 1000) : item.notes,
+    };
     const serverEvalActive = getCachedFeatureFlags().serverEvaluation;
     const newItem: DomesticWastewaterData = serverEvalActive
-      ? ({ ...stripServerEvalFields(item), id } as DomesticWastewaterData)
+      ? ({ ...stripServerEvalFields(sanitizedBase), id } as DomesticWastewaterData)
       : {
-          ...item,
+          ...sanitizedBase,
           id,
           complianceStatus: evalRes.domesticStatus,
           evaluationStatus: evalRes.overall,
-          evaluationReason: evalRes.evaluationReason,
-          standardBasis: evalRes.standardsBasis,
-          standardId: evalCtx.standardId,
+          evaluationReason: evalRes.evaluationReason ? evalRes.evaluationReason.slice(0, 1000) : undefined,
+          standardBasis: evalRes.standardsBasis ? evalRes.standardsBasis.slice(0, 350) : undefined,
+          standardId: evalCtx.standardId ? evalCtx.standardId.slice(0, 128) : undefined,
           standardSnapshot: evalCtx.standardSnapshot,
         };
     const parseResult = DomesticWastewaterSchema.safeParse(newItem);
@@ -890,16 +942,24 @@ export const domesticWastewaterService = {
       sampleDate: merged.date,
       unitMap: merged.unitMap,
     });
+    const sanitizedMerged: DomesticWastewaterData = {
+      ...merged,
+      facilityName: (merged.facilityName || '').trim().slice(0, 150),
+      locationCode: merged.locationCode ? merged.locationCode.trim().slice(0, 50) : merged.locationCode,
+      officer: (merged.officer || '').trim().slice(0, 100),
+      correctionReason: merged.correctionReason ? merged.correctionReason.trim().slice(0, 500) : merged.correctionReason,
+      notes: merged.notes ? merged.notes.slice(0, 1000) : merged.notes,
+    };
     const serverEvalActive = getCachedFeatureFlags().serverEvaluation;
     const updatedItem: DomesticWastewaterData = serverEvalActive
-      ? ({ ...stripServerEvalFields(merged), id } as DomesticWastewaterData)
+      ? ({ ...stripServerEvalFields(sanitizedMerged), id } as DomesticWastewaterData)
       : {
-          ...merged,
+          ...sanitizedMerged,
           complianceStatus: evalRes.domesticStatus,
           evaluationStatus: evalRes.overall,
-          evaluationReason: evalRes.evaluationReason,
-          standardBasis: evalRes.standardsBasis,
-          standardId: evalCtx.standardId,
+          evaluationReason: evalRes.evaluationReason ? evalRes.evaluationReason.slice(0, 1000) : undefined,
+          standardBasis: evalRes.standardsBasis ? evalRes.standardsBasis.slice(0, 350) : undefined,
+          standardId: evalCtx.standardId ? evalCtx.standardId.slice(0, 128) : undefined,
           standardSnapshot: evalCtx.standardSnapshot,
         };
     const parseResult = DomesticWastewaterSchema.safeParse(updatedItem);

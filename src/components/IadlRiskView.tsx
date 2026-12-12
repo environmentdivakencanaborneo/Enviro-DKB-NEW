@@ -17,6 +17,7 @@ import {
 import { IadlRiskData } from '../types';
 import { iadlRiskService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
+import { handleGlobalError } from '../utils/errorHandler';
 import {
   ResponsiveContainer,
   BarChart,
@@ -515,7 +516,7 @@ export default function IadlRiskView({
               <p className="text-xs text-text-mid">Hapus aspek <strong className="text-text-hi">{deleteTarget.code}</strong> ({deleteTarget.activity})?</p>
               <div className="flex justify-end gap-2">
                 <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-xs font-semibold text-text-mid hover:text-text-hi hover:bg-bg-2 cursor-pointer transition-colors">Batal</button>
-                <button onClick={async () => { await iadlRiskService.delete(deleteTarget.id); setDeleteTarget(null); }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
+                <button onClick={async () => { try { await iadlRiskService.delete(deleteTarget.id); setDeleteTarget(null); } catch (err) { handleGlobalError(err, 'Hapus Register IADL'); setDeleteTarget(null); } }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
               </div>
             </div>
           </div>
