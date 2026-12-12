@@ -43,6 +43,7 @@ import { db } from '../utils/firebaseAuth';
 import { UserProfile } from '../types';
 import { useAuth } from '../services/authService';
 import {
+  effectiveRole,
   isAdmin as isAdminRole,
   isHardcodedModuleAllowed,
   isStrictAdmin,
@@ -379,6 +380,14 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     });
   };
 
+  const isSelfReconcileRow = (row: ReconciliationRow): boolean => {
+    if (!currentUser) return false;
+    if (row.uid && row.uid === currentUser.uid) return true;
+    const rowLower = roleDocIdFor(row.email || row.roleDocId);
+    const selfLower = roleDocIdFor(currentUser.email);
+    return Boolean(rowLower && selfLower && rowLower === selfLower);
+  };
+
   const handleReconcileAssign = async (row: ReconciliationRow) => {
     if (!isStrictAdminUser) {
       pushGlobalToast('Hanya peran Admin yang dapat melakukan rekonsiliasi /roles.', 'error');
@@ -388,7 +397,18 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       pushGlobalToast('Sesi Admin tidak valid (UID/Email tidak ditemukan).', 'error');
       return;
     }
-    if (!row.roleDocId || row.roleDocId === '-') {
+    if (isSelfReconcileRow(row)) {
+      pushGlobalToast(
+        'Akun milik sendiri tidak dapat direkonsiliasi atau diubah oleh diri sendiri (gunakan akun Admin lain bila diperlukan).',
+        'warning'
+      );
+      return;
+    }
+    const targetRoleDocId =
+      row.findingCode === 'D_ORPHAN_ROLE'
+        ? row.roleDocId
+        : roleDocIdFor(row.email || row.roleDocId);
+    if (!targetRoleDocId || targetRoleDocId === '-') {
       pushGlobalToast('Email target tidak valid untuk penulisan dokumen /roles.', 'error');
       return;
     }
@@ -403,17 +423,25 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     setSavingReconcileKey(row.rowKey);
     try {
       const batch = writeBatch(db);
-      const roleRef = doc(db, 'roles', row.roleDocId);
+      const roleRef = doc(db, 'roles', targetRoleDocId);
       batch.set(
         roleRef,
         {
-          email: row.roleDocId,
+          email: targetRoleDocId,
           level: check.level,
           updatedAt: serverTimestamp(),
           updatedBy: currentUser.email,
         },
         { merge: true }
       );
+      if (
+        row.findingCode !== 'D_ORPHAN_ROLE' &&
+        row.roleDocId &&
+        row.roleDocId !== targetRoleDocId &&
+        rolesDocs.some((r) => r.id === row.roleDocId)
+      ) {
+        batch.delete(doc(db, 'roles', row.roleDocId));
+      }
 
       if (row.uid) {
         const userRef = doc(db, 'users', row.uid);
@@ -439,10 +467,10 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         timestamp: serverTimestamp(),
         user: currentUser.email,
         actorName,
-        actorRole: currentProfile?.role || (isStrictAdminUser ? 'Admin' : 'Environment Manager'),
+        actorRole: effectiveRole(currentProfile),
         module: 'role_reconciliation',
         collection: 'roles',
-        recordId: row.roleDocId.slice(0, 128),
+        recordId: targetRoleDocId.slice(0, 128),
         action: 'role_change',
         details: `RECONCILE_ROLE [${row.findingLabel}] ${row.email}: users.role=${oldUsersRole}, roles.level=${oldRolesLevel} -> ${check.level}`.slice(0, 995),
         beforeData: {
@@ -507,8 +535,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
   const getActorName = () =>
     (currentProfile?.fullName || currentProfile?.name || currentUser?.displayName || currentUser?.email || 'Admin').slice(0, 120);
 
-  const getActorRoleLabel = () =>
-    currentProfile?.role || (isStrictAdminUser ? 'Admin' : 'Environment Manager');
+  const getActorRoleLabel = () => effectiveRole(currentProfile);
 
   // HANDLERS
   const handleApproveConfirm = async () => {
@@ -1698,7 +1725,9 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                   {visibleReconcileRows.map((row) => {
                     const draft = reconcileDrafts[row.rowKey] || { level: '', reason: '' };
                     const isSaving = savingReconcileKey === row.rowKey;
+                    const isSelfRow = isSelfReconcileRow(row);
                     const canCommit =
+                      !isSelfRow &&
                       Boolean(draft.level) &&
                       draft.reason.trim().length >= 10 &&
                       Boolean(row.roleDocId) &&
@@ -1738,6 +1767,11 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                           )}
                         </td>
                         <td className="pr-4">
+                          {isSelfRow ? (
+                            <span className="text-[11px] font-medium text-text-low italic">
+                              Akun sendiri (tidak dapat diubah oleh diri sendiri)
+                            </span>
+                          ) : (
                           <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 min-w-[340px]">
                             <select
                               value={draft.level}
@@ -1778,6 +1812,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                               {isSaving ? 'Menyimpan...' : 'Tetapkan'}
                             </button>
                           </div>
+                          )}
                         </td>
                       </tr>
                     );

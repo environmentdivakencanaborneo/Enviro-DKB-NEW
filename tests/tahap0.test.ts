@@ -113,6 +113,34 @@ describe('TAHAP 0 Verification Tests (T-05, K-03, D-02)', () => {
 
     // Prioritas urut: C_HIGH_RISK tampil pertama
     assert.equal(rows[0].findingCode, 'C_HIGH_RISK');
+
+    // Break-glass Admin aktif tanpa /roles tidak dianggap risiko tinggi dan roleDocId memakai huruf kecil
+    const bgAndMixed = classifyReconciliationRows(
+      [
+        {
+          uid: 'u-bg',
+          email: 'environmentdivakencanaborneo@gmail.com',
+          name: 'BG Admin',
+          fullName: 'BG Admin',
+          role: 'Admin',
+          status: 'Active',
+          isApproved: true,
+        },
+        {
+          uid: 'u-mixed',
+          email: 'Mixed.Case@DKB.co.id',
+          name: 'Mixed Case',
+          fullName: 'Mixed Case',
+          role: 'Operator',
+          status: 'Active',
+          isApproved: true,
+        },
+      ],
+      []
+    );
+    const bgMap = new Map(bgAndMixed.map((r) => [r.email, r]));
+    assert.equal(bgMap.get('environmentdivakencanaborneo@gmail.com')?.findingCode, 'CONSISTENT');
+    assert.equal(bgMap.get('Mixed.Case@DKB.co.id')?.roleDocId, 'mixed.case@dkb.co.id');
   });
 
   it('K-03: validateReconciliationCommitInput menolak pilihan kosong dan alasan < 10 karakter', () => {

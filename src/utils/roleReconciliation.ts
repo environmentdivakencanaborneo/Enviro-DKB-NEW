@@ -4,7 +4,7 @@
  */
 
 import type { UserProfile } from '../types';
-import { ROLES, Role, normalizeRole } from './roles';
+import { ROLES, Role, isBreakGlassEmail, normalizeRole, roleDocIdFor } from './roles';
 
 export interface RoleDocRecord {
   id: string;
@@ -94,7 +94,7 @@ export function classifyReconciliationRows(
     const rolesLevel = matchedRole?.level ? String(matchedRole.level).trim() : null;
     const status = user.status || 'Unknown';
     const fullName = user.fullName || user.name || '-';
-    const targetRoleDocId = matchedRole?.id || rawEmail || lowerEmail;
+    const targetRoleDocId = matchedRole?.id || roleDocIdFor(rawEmail) || lowerEmail;
 
     let findingCode: ReconciliationCategoryCode;
     let findingLabel: string;
@@ -102,7 +102,12 @@ export function classifyReconciliationRows(
     let isIssue: boolean;
 
     if (!matchedRole) {
-      if (isHighRiskUsersRole(usersRole)) {
+      if (isBreakGlassEmail(rawEmail) && status === 'Active' && normalizeRole(usersRole) === 'Admin') {
+        findingCode = 'CONSISTENT';
+        findingLabel = 'Konsisten (Break-Glass Admin Otoritatif)';
+        severity = 'ok';
+        isIssue = false;
+      } else if (isHighRiskUsersRole(usersRole)) {
         findingCode = 'C_HIGH_RISK';
         findingLabel = '(c) RISIKO TINGGI: users.role Admin/Environment Manager tanpa /roles';
         severity = 'critical';
