@@ -34,6 +34,7 @@ function createFirestoreInstance(): Firestore {
     return initializeFirestore(
       app,
       {
+        experimentalAutoDetectLongPolling: true,
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
@@ -47,6 +48,12 @@ function createFirestoreInstance(): Firestore {
 
 export const db = createFirestoreInstance();
 export const storage = getStorage(app);
+try {
+  storage.maxUploadRetryTime = 15000;
+  storage.maxOperationRetryTime = 15000;
+} catch {
+  // Abaikan pada environment non-browser/test
+}
 
 // Cloud Functions Gen 2 client instance (region dikonfigurasi via env/config bila berbeda dari default)
 const functionsRegion =

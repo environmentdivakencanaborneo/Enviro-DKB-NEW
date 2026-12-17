@@ -41,6 +41,7 @@ import {
 import { auditService } from '../auditService';
 import { getCachedFeatureFlags } from '../featureFlagService';
 import { evaluateSampleCompliance, ReEvaluationPreviewItem } from '../../utils/waterQualityEval';
+import { normalizeSampleTimeHHmm } from '../../utils/dateUtils';
 import { getOfflineCache, setOfflineCache } from '../../utils/googleSync';
 import {
   asUpdateData,
@@ -95,13 +96,7 @@ export const waterQualityService = {
     item: Omit<WastewaterData, 'id' | 'status'>,
     photo?: PhotoUploadInput | null
   ): Promise<WastewaterData> => {
-    const normalizeSampleTime = (raw?: string): string => {
-      const t = (raw || '08:00').trim();
-      const m = t.match(/^(\d{1,2}):(\d{2})$/);
-      if (!m) return t;
-      return `${m[1].padStart(2, '0')}:${m[2]}`;
-    };
-    const normalizedTime = normalizeSampleTime(item.sampleTime);
+    const normalizedTime = normalizeSampleTimeHHmm(item.sampleTime, '08:00');
 
     if ((item.monitoringType || 'Harian') === 'Harian' && item.locationCode) {
       const dupQuery = query(
@@ -114,7 +109,7 @@ export const waterQualityService = {
         return (
           (data.monitoringType ?? 'Harian') === 'Harian' &&
           data.locationCode === item.locationCode &&
-          normalizeSampleTime(data.sampleTime) === normalizedTime
+          normalizeSampleTimeHHmm(data.sampleTime, '08:00') === normalizedTime
         );
       });
       if (hasDup) {
@@ -278,17 +273,10 @@ export const waterQualityService = {
     if (!snap.exists()) throw new Error('Data tidak ditemukan');
     const oldData = snap.data() as WastewaterData;
 
-    const normalizeSampleTime = (raw?: string): string => {
-      const t = (raw || '08:00').trim();
-      const m = t.match(/^(\d{1,2}):(\d{2})$/);
-      if (!m) return t;
-      return `${m[1].padStart(2, '0')}:${m[2]}`;
-    };
-
     const targetDate = item.date ?? oldData.date;
     const targetLocCode = item.locationCode ?? oldData.locationCode;
     const targetType = item.monitoringType ?? oldData.monitoringType ?? 'Harian';
-    const targetTime = normalizeSampleTime(item.sampleTime ?? oldData.sampleTime);
+    const targetTime = normalizeSampleTimeHHmm(item.sampleTime ?? oldData.sampleTime, '08:00');
 
     if (targetType === 'Harian' && targetLocCode) {
       const dupQuery = query(
@@ -302,7 +290,7 @@ export const waterQualityService = {
         return (
           (data.monitoringType ?? 'Harian') === 'Harian' &&
           data.locationCode === targetLocCode &&
-          normalizeSampleTime(data.sampleTime) === targetTime
+          normalizeSampleTimeHHmm(data.sampleTime, '08:00') === targetTime
         );
       });
       if (otherDups.length > 0) {

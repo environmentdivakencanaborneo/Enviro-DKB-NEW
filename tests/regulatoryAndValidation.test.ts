@@ -6,9 +6,11 @@ import {
   RegulatoryWatchSchema,
   GhgActivitySchema,
   EnvironmentalStandardSchema,
+  WastewaterPhotoSchema,
 } from '../src/utils/validation';
 import { normalizeSampleTimeHHmm } from '../src/utils/dateUtils';
 import { isActiveApproved, effectiveRole } from '../src/services/permissionService';
+import { buildFirestoreFallbackPhotoDoc, dataUrlToBlob } from '../src/services/db/photos';
 
 describe('Validasi Data, Regulasi & Keanggotaan Ketat (Section 7 Support)', () => {
   it('1. isValidCalendarDate menolak tanggal kalender palsu (mis. 2025-02-29, 2026-04-31)', () => {
@@ -112,5 +114,30 @@ describe('Validasi Data, Regulasi & Keanggotaan Ketat (Section 7 Support)', () =
     assert.equal(normalizeSampleTimeHHmm('25:00', ''), '');
     assert.equal(normalizeSampleTimeHHmm('12:75', '08:00'), '08:00');
     assert.equal(normalizeSampleTimeHHmm('', ''), '');
+  });
+
+  it('7. buildFirestoreFallbackPhotoDoc menghasilkan metadata wastewater_photos terkompresi yang valid sesuai WastewaterPhotoSchema & Rules', () => {
+    const sampleDataUrl = 'data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA==';
+    const blob = dataUrlToBlob(sampleDataUrl);
+    const fallbackDoc = buildFirestoreFallbackPhotoDoc({
+      wastewaterId: 'WW-test-123',
+      dataUrl: sampleDataUrl,
+      sha256: 'a'.repeat(64),
+      photo: {
+        width: 720,
+        height: 1280,
+        sizeBytes: blob.size,
+        takenAt: '2026-12-17 15:07',
+      },
+      sizeBytes: blob.size,
+      actor: 'operator@divaborneo.co.id',
+      createdAt: '2026-12-17T07:07:00.000Z',
+    });
+
+    assert.equal(WastewaterPhotoSchema.safeParse(fallbackDoc).success, true);
+    assert.equal(fallbackDoc.storagePath, undefined);
+    assert.equal(fallbackDoc.downloadUrl, undefined);
+    assert.ok(fallbackDoc.dataUrl && fallbackDoc.dataUrl.length <= 400000);
+    assert.ok(Object.keys(fallbackDoc).length <= 14);
   });
 });

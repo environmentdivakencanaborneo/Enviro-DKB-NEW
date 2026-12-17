@@ -19,7 +19,7 @@ import {
   reload,
   updateProfile
 } from 'firebase/auth';
-import { doc, getDoc, setDoc, updateDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
+import { doc, getDoc, getDocFromCache, setDoc, updateDoc, onSnapshot, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../utils/firebaseAuth';
 import { FirestoreTimestampValue, UserProfile } from '../types';
 import { canWrite, isActiveApproved } from './permissionService';
@@ -99,17 +99,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const clearAuthError = () => setAuthError(null);
 
-  // Safeguard: Force disable full screen loader after 8 seconds under any circumstance
+  // Safeguard: Force disable full screen loader after 16 seconds under any circumstance
   useEffect(() => {
     const timer = setTimeout(() => {
       setLoading((prev) => {
         if (prev) {
-          console.warn("Loading safeguard timeout reached (8s). Disabling loading state.");
+          console.warn("Loading safeguard timeout reached (16s). Disabling loading state.");
           return false;
         }
         return false;
       });
-    }, 8000);
+    }, 16000);
     return () => clearTimeout(timer);
   }, []);
 
@@ -142,11 +142,25 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
         const userRef = doc(db, 'users', firebaseUser.uid);
 
-        const userDoc = await withTimeout(
-          getDoc(userRef),
-          8000,
-          "Gagal membaca data pengguna dari Firestore (timeout). Silakan coba lagi."
-        );
+        let userDoc;
+        try {
+          userDoc = await withTimeout(
+            getDoc(userRef),
+            15000,
+            "Gagal membaca data pengguna dari Firestore (timeout). Silakan coba lagi."
+          );
+        } catch (readErr) {
+          try {
+            const cachedDoc = await getDocFromCache(userRef);
+            if (cachedDoc.exists()) {
+              userDoc = cachedDoc;
+            } else {
+              throw readErr;
+            }
+          } catch {
+            throw readErr;
+          }
+        }
 
         if (userDoc.exists()) {
           const data = userDoc.data() as Partial<UserProfile> & {
@@ -191,16 +205,32 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           let roleDocLevel: unknown = undefined;
           if (!isBreakGlass && email) {
             const lowerId = roleDocIdFor(email);
+            const lowerRoleRef = doc(db, 'roles', lowerId);
             try {
-              let roleDoc = await getDoc(doc(db, 'roles', lowerId));
+              let roleDoc = await withTimeout(
+                getDoc(lowerRoleRef),
+                8000,
+                "Timeout membaca peran pengguna dari Firestore."
+              );
               if (!roleDoc.exists() && email.trim() !== lowerId) {
-                roleDoc = await getDoc(doc(db, 'roles', email.trim()));
+                roleDoc = await withTimeout(
+                  getDoc(doc(db, 'roles', email.trim())),
+                  8000,
+                  "Timeout membaca peran pengguna dari Firestore."
+                );
               }
               if (roleDoc.exists()) {
                 roleDocLevel = roleDoc.data()?.level;
               }
             } catch {
-              // non-fatal, fallback ke custom claim (jika aktif) atau Viewer
+              try {
+                const cachedRole = await getDocFromCache(lowerRoleRef);
+                if (cachedRole.exists()) {
+                  roleDocLevel = cachedRole.data()?.level;
+                }
+              } catch {
+                // non-fatal, fallback ke custom claim (jika aktif) atau Viewer
+              }
             }
           }
 
@@ -295,7 +325,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
           await withTimeout(
             setDoc(userRef, defaultFirestoreData),
-            8000,
+            15000,
             "Gagal membuat dokumen pengguna baru di Firestore (timeout)."
           );
 
@@ -369,6 +399,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           }
           lastUidRef.current = firebaseUser.uid;
           if (isMounted) setUser(firebaseUser);
+          await firebaseUser.getIdToken().catch(() => {});
           await fetchUserProfile(firebaseUser);
 
           try {

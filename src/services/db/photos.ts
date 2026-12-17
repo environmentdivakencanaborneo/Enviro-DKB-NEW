@@ -27,7 +27,11 @@ import {
   storage,
 } from '../../utils/firebaseAuth';
 import { WastewaterPhoto } from '../../types';
+import { logger } from '../../utils/logger';
+import { triggerToast } from '../../utils/errorHandler';
 import { stripUndefined } from './common';
+
+const MAX_FIRESTORE_PHOTO_DATA_URL_LENGTH = 395000;
 
 export interface PhotoUploadInput {
   dataUrl?: string;
@@ -61,12 +65,63 @@ export function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([bytes], { type: mimeType });
 }
 
+export async function blobToDataUrl(blob: Blob): Promise<string> {
+  if (typeof FileReader !== 'undefined') {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') {
+          resolve(reader.result);
+        } else {
+          reject(new Error('Gagal membaca data URL dari berkas foto.'));
+        }
+      };
+      reader.onerror = () => reject(reader.error || new Error('Gagal membaca berkas foto.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  const buffer = await blob.arrayBuffer();
+  const bytes = new Uint8Array(buffer);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  const mimeType = blob.type || 'image/jpeg';
+  return `data:${mimeType};base64,${btoa(binary)}`;
+}
+
+export function buildFirestoreFallbackPhotoDoc(params: {
+  wastewaterId: string;
+  dataUrl: string;
+  sha256: string;
+  photo: Pick<PhotoUploadInput, 'width' | 'height' | 'sizeBytes' | 'takenAt' | 'createdBy'>;
+  sizeBytes: number;
+  actor: string;
+  createdAt?: unknown;
+}): WastewaterPhoto {
+  return stripUndefined({
+    id: params.wastewaterId,
+    wastewaterId: params.wastewaterId,
+    dataUrl: params.dataUrl,
+    sha256: params.sha256,
+    mimeType: 'image/jpeg',
+    width: params.photo.width,
+    height: params.photo.height,
+    sizeBytes: params.sizeBytes,
+    takenAt: params.photo.takenAt || new Date().toISOString().slice(0, 16).replace('T', ' '),
+    createdBy: params.actor,
+    createdAt: params.createdAt ?? serverTimestamp(),
+  }) as WastewaterPhoto;
+}
+
 export async function uploadSamplingPhotoToStorage(
   wastewaterId: string,
   photo: PhotoUploadInput,
   fallbackActor: string
 ): Promise<WastewaterPhoto> {
   const storagePath = `wastewater_photos/${wastewaterId}.jpg`;
+  const resolvedActor = auth.currentUser?.email || photo.createdBy || fallbackActor || 'operator';
 
   let blob = photo.blob;
   if (!blob && photo.dataUrl && photo.dataUrl.startsWith('data:')) {
@@ -76,31 +131,75 @@ export async function uploadSamplingPhotoToStorage(
   if (blob) {
     const buffer = await blob.arrayBuffer();
     const sha256 = await computeSha256Hex(buffer);
-    const storageRef = ref(storage, storagePath);
-    await uploadBytes(storageRef, blob, {
-      contentType: 'image/jpeg',
-      customMetadata: {
-        wastewaterId,
-        sha256,
-        uploadedBy: auth.currentUser?.email || fallbackActor || '',
-      },
-    });
-    const downloadUrl = await getDownloadURL(storageRef);
 
-    return stripUndefined({
-      id: wastewaterId,
-      wastewaterId,
-      storagePath,
-      downloadUrl,
-      sha256,
-      mimeType: 'image/jpeg',
-      width: photo.width,
-      height: photo.height,
-      sizeBytes: blob.size || photo.sizeBytes,
-      takenAt: photo.takenAt || new Date().toISOString().slice(0, 16).replace('T', ' '),
-      createdBy: auth.currentUser?.email || photo.createdBy || fallbackActor,
-      createdAt: serverTimestamp(),
-    }) as WastewaterPhoto;
+    try {
+      const storageRef = ref(storage, storagePath);
+      await uploadBytes(storageRef, blob, {
+        contentType: 'image/jpeg',
+        customMetadata: {
+          wastewaterId,
+          sha256,
+          uploadedBy: resolvedActor,
+        },
+      });
+      const downloadUrl = await getDownloadURL(storageRef);
+
+      return stripUndefined({
+        id: wastewaterId,
+        wastewaterId,
+        storagePath,
+        downloadUrl,
+        sha256,
+        mimeType: 'image/jpeg',
+        width: photo.width,
+        height: photo.height,
+        sizeBytes: blob.size || photo.sizeBytes,
+        takenAt: photo.takenAt || new Date().toISOString().slice(0, 16).replace('T', ' '),
+        createdBy: resolvedActor,
+        createdAt: serverTimestamp(),
+      }) as WastewaterPhoto;
+    } catch (storageErr) {
+      logger.warn(
+        '[Photos] Gagal mengunggah ke Firebase Storage, beralih ke penyimpanan lampiran terkompresi di Firestore:',
+        storageErr
+      );
+
+      let fallbackDataUrl =
+        photo.dataUrl && photo.dataUrl.startsWith('data:') ? photo.dataUrl : '';
+      if (!fallbackDataUrl) {
+        try {
+          fallbackDataUrl = await blobToDataUrl(blob);
+        } catch {
+          fallbackDataUrl = '';
+        }
+      }
+
+      if (
+        fallbackDataUrl &&
+        fallbackDataUrl.startsWith('data:image/') &&
+        fallbackDataUrl.length <= MAX_FIRESTORE_PHOTO_DATA_URL_LENGTH
+      ) {
+        if (typeof window !== 'undefined') {
+          triggerToast(
+            'Cloud Storage belum terjangkau — foto sampling disimpan langsung sebagai lampiran terkompresi.',
+            'warning'
+          );
+        }
+        return buildFirestoreFallbackPhotoDoc({
+          wastewaterId,
+          dataUrl: fallbackDataUrl,
+          sha256,
+          photo,
+          sizeBytes: blob.size || photo.sizeBytes,
+          actor: resolvedActor,
+        });
+      }
+
+      throw new Error(
+        'Gagal mengunggah foto ke Cloud Storage dan lampiran cadangan melebihi batas ukuran. Coba unggah ulang foto beresolusi lebih kecil atau simpan tanpa foto.',
+        { cause: storageErr }
+      );
+    }
   }
 
   if (photo.downloadUrl) {
@@ -115,12 +214,12 @@ export async function uploadSamplingPhotoToStorage(
       height: photo.height,
       sizeBytes: photo.sizeBytes,
       takenAt: photo.takenAt || new Date().toISOString().slice(0, 16).replace('T', ' '),
-      createdBy: auth.currentUser?.email || photo.createdBy || fallbackActor,
+      createdBy: resolvedActor,
       createdAt: serverTimestamp(),
     }) as WastewaterPhoto;
   }
 
-  throw new Error('Berkas foto sampling tidak valid atau gagal disiapkan untuk Storage.');
+  throw new Error('Berkas foto sampling tidak valid atau gagal disiapkan untuk penyimpanan.');
 }
 
 export async function deleteSamplingPhotoAssets(wastewaterId: string): Promise<void> {
