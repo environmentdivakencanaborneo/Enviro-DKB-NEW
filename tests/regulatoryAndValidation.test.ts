@@ -7,6 +7,7 @@ import {
   GhgActivitySchema,
   EnvironmentalStandardSchema,
 } from '../src/utils/validation';
+import { normalizeSampleTimeHHmm } from '../src/utils/dateUtils';
 import { isActiveApproved, effectiveRole } from '../src/services/permissionService';
 
 describe('Validasi Data, Regulasi & Keanggotaan Ketat (Section 7 Support)', () => {
@@ -100,5 +101,16 @@ describe('Validasi Data, Regulasi & Keanggotaan Ketat (Section 7 Support)', () =
     assert.equal(effectiveRole({ status: 'Active', isApproved: false, role: 'Admin' }), 'Viewer');
     assert.equal(isActiveApproved({ status: 'Active', isApproved: true, role: 'Environment Superintendent' }), true);
     assert.equal(effectiveRole({ status: 'Active', isApproved: true, role: 'Manager' }), 'Environment Manager');
+  });
+
+  it('6. normalizeSampleTimeHHmm menormalkan format jam (titik/titik-dua, 1-2 digit) dan menolak jam tidak valid', () => {
+    assert.equal(normalizeSampleTimeHHmm('08:00'), '08:00');
+    assert.equal(normalizeSampleTimeHHmm('8:05'), '08:05');
+    assert.equal(normalizeSampleTimeHHmm('08.00'), '08:00');
+    assert.equal(normalizeSampleTimeHHmm('8.30'), '08:30');
+    assert.equal(normalizeSampleTimeHHmm('23.59'), '23:59');
+    assert.equal(normalizeSampleTimeHHmm('25:00', ''), '');
+    assert.equal(normalizeSampleTimeHHmm('12:75', '08:00'), '08:00');
+    assert.equal(normalizeSampleTimeHHmm('', ''), '');
   });
 });

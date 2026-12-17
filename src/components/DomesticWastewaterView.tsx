@@ -74,6 +74,7 @@ export default function DomesticWastewaterView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DomesticWastewaterData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [date, setDate] = useState(todayLocalISO());
   const [facilityName, setFacilityName] = useState('IPAL Mess Karyawan');
@@ -198,6 +199,7 @@ export default function DomesticWastewaterView({
   const openCreate = () => {
     if (!canEdit) return onUnauthorizedAction('Tambah Pemantauan Air Limbah Domestik');
     resetForm();
+    setFormError(null);
     setShowModal(true);
   };
 
@@ -230,18 +232,30 @@ export default function DomesticWastewaterView({
     setCorrectionReason(item.correctionReason || '');
     setOfficer(item.officer);
     setNotes(item.notes || '');
+    setFormError(null);
     setShowModal(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Pemantauan Air Limbah Domestik');
+    setFormError(null);
+    if (!facilityName.trim() || !officer.trim()) {
+      const msg = 'Nama fasilitas IPAL dan petugas/lab penguji wajib diisi.';
+      setFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
     if (!areAllDomesticNumbersValid) {
-      triggerToast('Semua parameter angka IPAL domestik wajib diisi dengan angka valid (pH 0–14, nilai lain ≥ 0).', 'warning');
+      const msg = 'Semua parameter angka IPAL domestik wajib diisi dengan angka valid (pH 0–14, nilai lain ≥ 0).';
+      setFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
     if (editingId && !correctionReason.trim()) {
-      triggerToast('Alasan koreksi wajib diisi saat mengubah data IPAL domestik.', 'warning');
+      const msg = 'Alasan koreksi wajib diisi saat mengubah data IPAL domestik.';
+      setFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
 
@@ -671,13 +685,18 @@ export default function DomesticWastewaterView({
                   </div>
                   <p className="text-[11px] text-text-mid">{liveEval.evaluationReason}</p>
                 </div>
+                {formError && (
+                  <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/40 text-xs text-neon-red font-medium">
+                    {formError}
+                  </div>
+                )}
                 <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
                   <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
                     Batal
                   </button>
                   <button
                     type="submit"
-                    disabled={isSaving || !areAllDomesticNumbersValid}
+                    disabled={isSaving}
                     className="neon-btn-primary px-5 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50"
                   >
                     {isSaving ? 'Menyimpan...' : 'Simpan Data'}

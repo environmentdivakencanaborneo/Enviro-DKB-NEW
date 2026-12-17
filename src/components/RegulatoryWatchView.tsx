@@ -74,6 +74,8 @@ export default function RegulatoryWatchView({
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [changeReason, setChangeReason] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState<Partial<RegulatoryWatchData>>({
     source: 'KLH/BPLH',
@@ -112,10 +114,38 @@ export default function RegulatoryWatchView({
 
   const handleSave = async () => {
     if (!canEdit) return onUnauthorizedAction("Simpan Regulasi");
-    
+    setFormError(null);
+
+    const regulationNo = (formData.regulationNo || '').trim();
+    const about = (formData.about || '').trim();
+    const implication = (formData.implication || '').trim();
+    const source = (formData.source || 'KLH/BPLH').trim();
+
+    if (source.length < 2 || regulationNo.length < 2 || about.length < 3 || implication.length < 3) {
+      const msg = 'Kategori sumber, nomor peraturan (min. 2 karakter), perihal (min. 3 karakter), dan implikasi (min. 3 karakter) wajib diisi.';
+      setFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+
+    const {
+      id: _id,
+      createdAt: _ca,
+      createdBy: _cb,
+      updatedAt: _ua,
+      updatedBy: _ub,
+      metadataHistory: _mh,
+      ...rest
+    } = formData as any;
+
     try {
+      setIsSubmitting(true);
       const payload: Partial<RegulatoryWatchData> = {
-        ...formData,
+        ...rest,
+        source,
+        regulationNo,
+        about,
+        implication,
         issueDate: formData.enactedDate || formData.issueDate || '',
         officialSourceUrl: formData.officialSourceUrl || formData.link || undefined,
       };
@@ -129,8 +159,13 @@ export default function RegulatoryWatchView({
       setFormOpen(false);
       setEditingId(null);
       setChangeReason('');
+      setFormError(null);
     } catch (error: any) {
-      triggerToast("Gagal menyimpan data: " + error.message, "error");
+      const msg = "Gagal menyimpan data: " + (error?.message || 'Terjadi kesalahan');
+      setFormError(msg);
+      triggerToast(msg, "error");
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -229,6 +264,7 @@ export default function RegulatoryWatchView({
                 if (!canEdit) return onUnauthorizedAction("Tambah Pemantauan Regulasi");
                 setEditingId(null);
                 setChangeReason('');
+                setFormError(null);
                 setFormData({
                   source: 'KLH/BPLH',
                   issuer: '',
@@ -390,6 +426,7 @@ export default function RegulatoryWatchView({
                         if (!canEdit) return onUnauthorizedAction("Edit Regulasi");
                         setEditingId(item.id);
                         setChangeReason('');
+                        setFormError(null);
                         setFormData(item);
                         setFormOpen(true);
                       }}
@@ -553,15 +590,21 @@ export default function RegulatoryWatchView({
                     </div>
                   )}
 
+                  {formError && (
+                    <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/40 text-xs text-neon-red font-medium">
+                      {formError}
+                    </div>
+                  )}
+
                 </div>
                 <div className="p-4 bg-bg-2/60 border-t border-border-neon flex justify-end gap-2 shrink-0">
                   <button onClick={() => setFormOpen(false)} className="px-4 py-2 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-1 hover:bg-bg-2 border border-border-subtle rounded-xl transition-colors cursor-pointer">Batal</button>
                   <button 
                     onClick={handleSave}
-                    disabled={!formData.regulationNo || !formData.about || !formData.implication}
+                    disabled={isSubmitting}
                     className="px-4 py-2 text-xs neon-btn-primary disabled:opacity-50 rounded-xl transition-all cursor-pointer"
                   >
-                    Simpan Regulasi
+                    {isSubmitting ? 'Menyimpan...' : 'Simpan Regulasi'}
                   </button>
                 </div>
               </div>

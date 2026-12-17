@@ -50,7 +50,7 @@ import {
   getLiveEvaluation,
   parseStrictNumber,
 } from '../utils/waterQualityEval';
-import { todayLocalISO } from '../utils/dateUtils';
+import { normalizeSampleTimeHHmm, todayLocalISO } from '../utils/dateUtils';
 import { wqLocationService } from '../services/wqLocationService';
 import { waterQualityService } from '../services/dbService';
 import { isSuperintendent, isAdmin } from '../services/permissionService';
@@ -165,6 +165,7 @@ export default function MonitoringView({
   const [wDate, setWDate] = useState(todayLocalISO());
   const [wSampleTime, setWSampleTime] = useState(getCurrentHHmm());
   const [wWeather, setWWeather] = useState<'Cerah' | 'Berawan' | 'Hujan Ringan' | 'Hujan Lebat'>('Cerah');
+  const [wLocationId, setWLocationId] = useState('');
   const [wLocationCode, setWLocationCode] = useState('KPL-01');
   const [wLoc, setWLoc] = useState('KPL Tambang Blok Utara (KPL-01)');
   const [wSource, setWSource] = useState('Settling Pond Outlet');
@@ -197,7 +198,9 @@ export default function MonitoringView({
   const [editingSurfaceWaterId, setEditingSurfaceWaterId] = useState<string | null>(null);
   const [showSurfaceForm, setShowSurfaceForm] = useState(false);
   const [isSurfaceSubmitting, setIsSurfaceSubmitting] = useState(false);
+  const [surfaceFormError, setSurfaceFormError] = useState<string | null>(null);
   const [isRainSubmitting, setIsRainSubmitting] = useState(false);
+  const [rainFormError, setRainFormError] = useState<string | null>(null);
   const [surfaceFilterLoc, setSurfaceFilterLoc] = useState('');
   const [surfaceFilterStatus, setSurfaceFilterStatus] = useState('');
   
@@ -218,22 +221,36 @@ export default function MonitoringView({
 
   // Keep selected water sampling point synced if master location code/name is edited
   useEffect(() => {
-    if (locations.length === 0 || editingWaterId) return;
-    const matched = locations.find((l) => l.code === wLocationCode);
+    if (locations.length === 0) return;
+    const matched =
+      (wLocationId ? locations.find((l) => l.id === wLocationId) : undefined) ||
+      locations.find((l) => l.code === wLocationCode);
+
     if (!matched) {
+      if (editingWaterId) return;
       const firstActive = locations.find((l) => l.isActive) || locations[0];
       if (firstActive) {
+        setWLocationId(firstActive.id);
         setWLocationCode(firstActive.code);
         setWLoc(`${firstActive.name} (${firstActive.code})`);
         setWSource(firstActive.defaultSource);
       }
       return;
     }
-    const formatted = `${matched.name} (${matched.code})`;
-    if (wLoc !== formatted) {
-      setWLoc(formatted);
+
+    if (wLocationId !== matched.id) {
+      setWLocationId(matched.id);
     }
-  }, [locations, editingWaterId, wLocationCode, wLoc]);
+    if (!editingWaterId) {
+      if (wLocationCode !== matched.code) {
+        setWLocationCode(matched.code);
+      }
+      const formatted = `${matched.name} (${matched.code})`;
+      if (wLoc !== formatted) {
+        setWLoc(formatted);
+      }
+    }
+  }, [locations, editingWaterId, wLocationId, wLocationCode, wLoc]);
 
   const [swPhStr, setSwPhStr] = useState('');
   const [swTssStr, setSwTssStr] = useState('');
@@ -390,12 +407,7 @@ export default function MonitoringView({
     [standards, internalThresholds, wDate, wLoc, wLocationCode, wPhNum, wTssNum, wDebitNum, wFeNum, wMnNum, wUnitMap]
   );
 
-  const normalizeHHmm = (raw?: string): string => {
-    const t = (raw || '08:00').trim();
-    const m = t.match(/^(\d{1,2}):(\d{2})$/);
-    if (!m) return t;
-    return `${m[1].padStart(2, '0')}:${m[2]}`;
-  };
+  const normalizeHHmm = (raw?: string): string => normalizeSampleTimeHHmm(raw, '08:00');
 
   // All Daily ('Harian') records on the same (date, locationCode)
   const sameDayDailyRecords = useMemo(() => {
@@ -549,6 +561,7 @@ export default function MonitoringView({
       (l) => l.code === item.locationCode || item.location.includes(l.code)
     );
     const locCode = item.locationCode || matchedLoc?.code || 'KPL-01';
+    setWLocationId(matchedLoc?.id || '');
     setWLocationCode(locCode);
     setWLoc(item.location);
     setWSource(item.wastewaterSource || matchedLoc?.defaultSource || 'Settling Pond Outlet');
@@ -596,10 +609,12 @@ export default function MonitoringView({
     setWWeather('Cerah');
     const firstLoc = locations.find((l) => l.isActive) || locations[0];
     if (firstLoc) {
+      setWLocationId(firstLoc.id);
       setWLocationCode(firstLoc.code);
       setWLoc(`${firstLoc.name} (${firstLoc.code})`);
       setWSource(firstLoc.defaultSource);
     } else {
+      setWLocationId('');
       setWLocationCode('KPL-01');
       setWLoc('KPL Tambang Blok Utara (KPL-01)');
       setWSource('Settling Pond Outlet');
@@ -634,6 +649,7 @@ export default function MonitoringView({
     setSwCorrectionReason('');
     setSwKelasAir('II');
     setSwMonitoringType('Harian');
+    setSurfaceFormError(null);
     setEditingSurfaceWaterId(null);
   };
 
@@ -653,6 +669,7 @@ export default function MonitoringView({
     setSwCorrectionReason(item.correctionReason || '');
     setSwKelasAir(item.kelasAir || 'II');
     setSwMonitoringType(item.monitoringType || 'Harian');
+    setSurfaceFormError(null);
     setShowSurfaceForm(true);
   };
 
@@ -668,16 +685,35 @@ export default function MonitoringView({
   const handleSurfaceSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isSurfaceSubmitting) return;
-    if (!swOfficer.trim()) {
-      triggerToast('Masukkan nama petugas sampling.', 'warning');
+    setSurfaceFormError(null);
+    if (!swDate) {
+      const msg = 'Tanggal sampling air permukaan wajib diisi.';
+      setSurfaceFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+    if (swLoc.trim().length < 3) {
+      const msg = 'Lokasi sampling sungai minimal 3 karakter.';
+      setSurfaceFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+    if (swOfficer.trim().length < 2) {
+      const msg = 'Nama petugas pengambil sampel minimal 2 karakter.';
+      setSurfaceFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
     if (!areAllSurfaceNumbersValid) {
-      triggerToast('Semua parameter angka air permukaan wajib diisi dengan nilai numerik valid (tidak kosong/NaN).', 'warning');
+      const msg = 'Semua parameter angka air permukaan wajib diisi dengan nilai numerik valid (pH 0–14, nilai lain ≥ 0).';
+      setSurfaceFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
     if (editingSurfaceWaterId && !swCorrectionReason.trim()) {
-      triggerToast('Alasan koreksi wajib diisi saat mengubah catatan kualitas air permukaan.', 'warning');
+      const msg = 'Alasan koreksi wajib diisi saat mengubah catatan kualitas air permukaan.';
+      setSurfaceFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
 
@@ -711,8 +747,9 @@ export default function MonitoringView({
       }
       resetSurfaceWaterForm();
       setShowSurfaceForm(false);
-    } catch {
-      // Error toast ditampilkan oleh handleGlobalError di App.tsx; biarkan form terbuka.
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Gagal menyimpan data kualitas air permukaan.';
+      setSurfaceFormError(errMsg);
     } finally {
       setIsSurfaceSubmitting(false);
     }
@@ -728,6 +765,7 @@ export default function MonitoringView({
     setRRainfallStr(item.rainfall !== null && item.rainfall !== undefined ? String(item.rainfall) : '');
     setRWeather(item.weather);
     setRNotes(item.notes || '');
+    setRainFormError(null);
     setShowRainForm(true);
   };
 
@@ -735,6 +773,27 @@ export default function MonitoringView({
   const handleWaterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setWaterFormError(null);
+
+    if (!wDate) {
+      const msg = 'Tanggal sampling wajib diisi.';
+      setWaterFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+
+    if (!wLocationCode.trim() || !wLoc.trim()) {
+      const msg = 'Titik sampling wajib dipilih.';
+      setWaterFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+
+    if (wSource.trim().length < 2) {
+      const msg = 'Sumber air limbah wajib diisi minimal 2 karakter.';
+      setWaterFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
 
     if (wOfficer.trim().length < 2) {
       const msg = 'Masukkan nama petugas sampling (minimal 2 karakter).';
@@ -750,9 +809,9 @@ export default function MonitoringView({
       return;
     }
 
-    const normalizedTime = normalizeHHmm(wSampleTime);
+    const normalizedTime = normalizeSampleTimeHHmm(wSampleTime, '');
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(normalizedTime)) {
-      const msg = 'Format Jam Sampling (WITA) harus HH:mm 24 jam (contoh: 08:30).';
+      const msg = 'Format Jam Sampling (WITA) harus HH:mm 24 jam (contoh: 08:30 atau 08.30).';
       setWaterFormError(msg);
       triggerToast(msg, 'warning');
       return;
@@ -766,7 +825,7 @@ export default function MonitoringView({
     }
 
     if (isDuplicateDaily) {
-      const msg = `Data harian titik ${wLocationCode} tanggal ${formatIndoDate(wDate)} jam ${normalizedTime} sudah ada. Ubah jam sampling atau klik "Perbarui Data yang Ada".`;
+      const msg = `Data harian titik ${wLocationCode} tanggal ${formatIndoDate(wDate)} jam ${normalizedTime} sudah ada. Ubah jam sampling atau klik "Perbarui Data yang Ada dengan Nilai Ini".`;
       setWaterFormError(msg);
       triggerToast(msg, 'warning');
       return;
@@ -822,9 +881,24 @@ export default function MonitoringView({
   const handleRainSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (isRainSubmitting) return;
+    setRainFormError(null);
+    if (!rDate) {
+      const msg = 'Tanggal pengamatan curah hujan wajib diisi.';
+      setRainFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+    if (rStation.trim().length < 3) {
+      const msg = 'Nama stasiun pos pengamatan minimal 3 karakter.';
+      setRainFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
     const rRainfallNum = parseStrictNumber(rRainfallStr);
     if (rRainfallNum === null || rRainfallNum < 0) {
-      triggerToast('Volume curah hujan (mm) wajib diisi dengan angka valid (>= 0).', 'warning');
+      const msg = 'Volume curah hujan (mm) wajib diisi dengan angka valid (>= 0).';
+      setRainFormError(msg);
+      triggerToast(msg, 'warning');
       return;
     }
 
@@ -842,7 +916,7 @@ export default function MonitoringView({
       startTime: rStart,
       endTime: rEnd,
       duration,
-      station: rStation,
+      station: rStation.trim(),
       gaugeType: rType,
       rainfall: rRainfallNum,
       intensity,
@@ -863,9 +937,11 @@ export default function MonitoringView({
       setRNotes('');
       setRRainfallStr('');
       setRWeather('Clear');
+      setRainFormError(null);
       setShowRainForm(false);
-    } catch {
-      // Error toast ditampilkan oleh handleGlobalError di App.tsx; biarkan form terbuka.
+    } catch (err: unknown) {
+      const errMsg = err instanceof Error ? err.message : 'Gagal menyimpan data curah hujan.';
+      setRainFormError(errMsg);
     } finally {
       setIsRainSubmitting(false);
     }
@@ -1339,9 +1415,11 @@ export default function MonitoringView({
                     id="water-field-date"
                     type="date"
                     required
-                    max={todayLocalISO()}
                     value={wDate}
-                    onChange={(e) => setWDate(e.target.value)}
+                    onChange={(e) => {
+                      setWDate(e.target.value);
+                      setWaterFormError(null);
+                    }}
                     className="w-full px-3 py-2 text-xs font-mono"
                   />
                 </div>
@@ -1355,10 +1433,18 @@ export default function MonitoringView({
                     type="text"
                     required
                     placeholder="HH:mm (cth: 08:30)"
-                    pattern="^([01]\d|2[0-3]):[0-5]\d$"
-                    title="Format jam harus HH:mm (24 jam, misal 08:30)"
+                    title="Format jam HH:mm atau HH.mm (24 jam, misal 08:30)"
                     value={wSampleTime}
-                    onChange={(e) => setWSampleTime(e.target.value)}
+                    onChange={(e) => {
+                      setWSampleTime(e.target.value);
+                      setWaterFormError(null);
+                    }}
+                    onBlur={() => {
+                      const norm = normalizeSampleTimeHHmm(wSampleTime, '');
+                      if (/^([01]\d|2[0-3]):[0-5]\d$/.test(norm) && norm !== wSampleTime) {
+                        setWSampleTime(norm);
+                      }
+                    }}
                     className="w-full px-3 py-2 text-xs font-mono"
                   />
                 </div>
@@ -1403,7 +1489,7 @@ export default function MonitoringView({
                     <label className="block text-[11px] text-text-mid font-bold uppercase">
                       Titik Sampling (Master) *
                     </label>
-                    {canManageStd && (
+                    {canManageStd ? (
                       <button
                         type="button"
                         onClick={() => setShowLocationModal(true)}
@@ -1411,6 +1497,8 @@ export default function MonitoringView({
                       >
                         Ubah / Kelola ID Titik
                       </button>
+                    ) : (
+                      <span className="text-[10px] text-text-low">Ubah ID: Superintendent+</span>
                     )}
                   </div>
                   <select
@@ -1421,10 +1509,12 @@ export default function MonitoringView({
                       const selCode = e.target.value;
                       setWLocationCode(selCode);
                       const target = locations.find((l) => l.code === selCode);
+                      setWLocationId(target?.id || '');
                       if (target) {
                         setWLoc(`${target.name} (${target.code})`);
                         setWSource(target.defaultSource);
                       }
+                      setWaterFormError(null);
                     }}
                     className="w-full px-3 py-2 text-xs font-semibold cursor-pointer"
                   >
@@ -1783,9 +1873,9 @@ export default function MonitoringView({
                   <button
                     id="water-form-submit"
                     type="submit"
-                    disabled={isWaterSubmitting || !areAllNumbersFilledAndFinite || wOfficer.trim().length < 2 || isDuplicateDaily || !wDate || !wLocationCode}
+                    disabled={isWaterSubmitting}
                     className={`px-5 py-2.5 text-xs rounded-xl transition-all flex items-center gap-2 ${
-                      isWaterSubmitting || !areAllNumbersFilledAndFinite || wOfficer.trim().length < 2 || isDuplicateDaily || !wDate || !wLocationCode
+                      isWaterSubmitting
                         ? 'bg-bg-2 text-text-low border border-border-subtle cursor-not-allowed opacity-60 font-bold'
                         : 'neon-btn-primary cursor-pointer'
                     }`}
@@ -1793,7 +1883,7 @@ export default function MonitoringView({
                       !areAllNumbersFilledAndFinite
                         ? 'Lengkapi semua parameter angka sebelum menyimpan'
                         : isDuplicateDaily
-                        ? 'Data harian untuk titik, tanggal, dan jam ini sudah ada'
+                        ? 'Data harian untuk titik, tanggal, dan jam ini sudah ada — klik untuk melihat opsi'
                         : 'Simpan catatan pengujian'
                     }
                   >
@@ -2398,6 +2488,13 @@ export default function MonitoringView({
                 {surfaceEval.evaluationReason}
               </div>
 
+              {surfaceFormError && (
+                <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-neon-red text-xs flex items-start gap-2 font-medium">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{surfaceFormError}</span>
+                </div>
+              )}
+
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -2411,9 +2508,9 @@ export default function MonitoringView({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSurfaceSubmitting || !areAllSurfaceNumbersValid || !swOfficer.trim()}
+                  disabled={isSurfaceSubmitting}
                   className={`px-5 py-2 rounded-xl text-xs ${
-                    isSurfaceSubmitting || !areAllSurfaceNumbersValid || !swOfficer.trim()
+                    isSurfaceSubmitting
                       ? 'bg-bg-2 text-text-low border border-border-subtle cursor-not-allowed opacity-60 font-bold'
                       : 'neon-btn-primary cursor-pointer'
                   }`}
@@ -2834,6 +2931,13 @@ export default function MonitoringView({
                 </div>
               </div>
 
+              {rainFormError && (
+                <div className="mb-3 p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-neon-red text-xs flex items-start gap-2 font-medium">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
+                  <span>{rainFormError}</span>
+                </div>
+              )}
+
               <div className="flex items-center justify-end gap-3.5 pt-3 border-t border-border-subtle">
                 <button
                   id="rain-form-cancel"
@@ -2841,6 +2945,7 @@ export default function MonitoringView({
                   onClick={() => {
                     setShowRainForm(false);
                     setEditingRainId(null);
+                    setRainFormError(null);
                   }}
                   className="px-4 py-2 text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
                 >
@@ -2990,6 +3095,20 @@ export default function MonitoringView({
         onClose={() => setShowLocationModal(false)}
         locations={locations}
         canManage={isSuperintendent(userProfile)}
+        onLocationUpdated={(updated, prevCode) => {
+          const prevLoc = locations.find((l) => l.id === updated.id);
+          const isSelected =
+            (wLocationId && updated.id === wLocationId) ||
+            wLocationCode === prevCode;
+          if (isSelected) {
+            setWLocationId(updated.id);
+            setWLocationCode(updated.code);
+            setWLoc(`${updated.name} (${updated.code})`);
+            if (!wSource.trim() || (prevLoc && wSource === prevLoc.defaultSource)) {
+              setWSource(updated.defaultSource);
+            }
+          }
+        }}
       />
 
       {/* Modal Kelola Baku Mutu Lingkungan & Ambang Internal */}

@@ -285,5 +285,25 @@ describe('Keamanan Firestore Rules Revisi 08 — Invarian Statis & Aturan Akses'
     assert.ok(auditFn.includes("isManager() && d.actorRole == 'Environment Manager'"));
     assert.ok(auditFn.includes("d.actorRole == 'Environment Superintendent'"));
   });
+
+  it('20 [Storage Rules & Keselarasan Validasi]. storage.rules mengikuti urutan resolusi peran dan batas panjang aturan sesuai skema', () => {
+    const storageRulesPath = path.resolve(process.cwd(), 'storage.rules');
+    const storageContent = fs.readFileSync(storageRulesPath, 'utf-8');
+    assert.ok(storageContent.includes('request.auth.token.email.lower()'));
+    assert.ok(storageContent.includes('function isBreakGlassAdmin()'));
+    assert.ok(storageContent.includes('function isRoleClaimsEnabled()'));
+    assert.ok(storageContent.includes('function hasUsableClaimRole()'));
+
+    const roleIdx = storageContent.indexOf('firestore.exists(/databases/(default)/documents/roles/$(email))');
+    const claimIdx = storageContent.indexOf('hasUsableClaimRole()', storageContent.indexOf('function getUserRole()'));
+    assert.ok(roleIdx > 0 && claimIdx > roleIdx, 'storage.rules harus mengevaluasi /roles/{email} sebelum custom claim');
+
+    const regFn = extractBlock('function vRegulatory(docId)', 'function vEvidenceSignature(');
+    assert.ok(regFn.includes("isOptText(d.get('amendedBy', null), 250)"));
+    assert.ok(regFn.includes("isOptText(d.get('revokedBy', null), 250)"));
+
+    const stdFn = extractBlock('function vEnvironmentalStandard(docId)', 'function vPertekSlo(docId)');
+    assert.ok(stdFn.includes("isOptText(d.get('sourceDocument', null), 300)"));
+  });
 });
 

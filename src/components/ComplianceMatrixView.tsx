@@ -42,6 +42,8 @@ export default function ComplianceMatrixView({
   
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const [formData, setFormData] = useState<Partial<ComplianceMatrixData>>({
     period: 'H1-' + new Date().getFullYear(),
@@ -86,24 +88,60 @@ export default function ComplianceMatrixView({
     } else {
       if (!allowedCreate) return onUnauthorizedAction("Tambah Evaluasi RKL-RPL (Khusus Environment Superintendent ke atas)");
     }
+    setFormError(null);
+
+    const period = (formData.period || '').trim();
+    const impactDetails = (formData.impactDetails || '').trim();
+    const target = (formData.target || '').trim();
+    const evidenceUrl = (formData.evidenceUrl || '').trim();
+    const notes = (formData.notes || '').trim();
+
+    if ((!editingId || allowedFullEdit) && (!period || !impactDetails || !target)) {
+      const msg = 'Periode evaluasi, rincian dampak, dan target pemenuhan wajib diisi lengkap.';
+      setFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+
+    const { id: _id, createdAt: _ca, createdBy: _cb, updatedAt: _ua, updatedBy: _ub, ...rest } = formData as any;
 
     try {
+      setIsSubmitting(true);
       if (editingId) {
         const updatePayload = allowedFullEdit
-          ? formData
+          ? {
+              ...rest,
+              period,
+              impactDetails,
+              target,
+              evidenceUrl,
+              notes,
+            }
           : {
-              evidenceUrl: formData.evidenceUrl ?? '',
-              notes: formData.notes ?? '',
+              evidenceUrl,
+              notes,
             };
         await complianceMatrixService.update(editingId, updatePayload);
       } else {
-        await complianceMatrixService.add(formData as any);
+        await complianceMatrixService.add({
+          ...rest,
+          period,
+          impactDetails,
+          target,
+          evidenceUrl,
+          notes,
+        });
       }
       triggerToast('Evaluasi matriks ketaatan berhasil disimpan.', 'success');
       setFormOpen(false);
       setEditingId(null);
+      setFormError(null);
     } catch (error: any) {
-      triggerToast("Gagal menyimpan data: " + (error?.message || 'Error'), 'error');
+      const msg = "Gagal menyimpan data: " + (error?.message || 'Error');
+      setFormError(msg);
+      triggerToast(msg, 'error');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -148,6 +186,7 @@ export default function ComplianceMatrixView({
               onClick={() => {
                 if (!allowedCreate) return onUnauthorizedAction("Tambah Evaluasi RKL-RPL (Khusus Environment Superintendent ke atas)");
                 setEditingId(null);
+                setFormError(null);
                 setFormData({
                   period: periods.length > 0 ? periods[0] : 'H1-' + new Date().getFullYear(),
                   aspect: 'Kualitas Air',
@@ -313,6 +352,7 @@ export default function ComplianceMatrixView({
                         onClick={() => {
                           if (!canEdit) return onUnauthorizedAction("Edit Matriks");
                           setEditingId(item.id);
+                          setFormError(null);
                           setFormData(item);
                           setFormOpen(true);
                         }}
@@ -408,15 +448,21 @@ export default function ComplianceMatrixView({
                     <input type="text" value={formData.notes} onChange={e => setFormData({...formData, notes: e.target.value})} className="w-full p-2.5 text-sm" placeholder="Masih dalam tahap perbaikan Settling Pond..." />
                   </div>
 
+                  {formError && (
+                    <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/40 text-xs text-neon-red font-medium">
+                      {formError}
+                    </div>
+                  )}
+
                 </div>
                 <div className="p-4 border-t border-border-subtle flex justify-end gap-2.5 shrink-0 bg-bg-1/70 rounded-b-[20px]">
                   <button onClick={() => setFormOpen(false)} className="px-5 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi rounded-xl transition-all cursor-pointer">Batal</button>
                   <button 
                     onClick={handleSave}
-                    disabled={!formData.period || !formData.impactDetails || !formData.target}
+                    disabled={isSubmitting}
                     className="px-5 py-2.5 text-xs font-bold neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer"
                   >
-                    Simpan Evaluasi
+                    {isSubmitting ? 'Menyimpan...' : 'Simpan Evaluasi'}
                   </button>
                 </div>
               </div>

@@ -10,6 +10,31 @@ service firebase.storage {
         && request.auth.token.email_verified == true;
     }
 
+    function normalizedEmail() {
+      return ('email' in request.auth.token && request.auth.token.email is string)
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function isBreakGlassAdmin() {
+      let email = normalizedEmail();
+      return email == 'environmentdivakencanaborneo@gmail.com'
+        || email == 'admin@divaborneo.co.id';
+    }
+
+    function isRoleClaimsEnabled() {
+      let flagsPath = /databases/(default)/documents/app_meta/feature_flags;
+      return firestore.exists(flagsPath)
+        && firestore.get(flagsPath).data.get('roleClaims', false) == true;
+    }
+
+    function hasUsableClaimRole() {
+      return isRoleClaimsEnabled()
+        && 'role' in request.auth.token
+        && request.auth.token.role is string
+        && request.auth.token.role.size() > 0;
+    }
+
     function isActiveMember() {
       return isSignedIn()
         && firestore.exists(/databases/(default)/documents/users/$(request.auth.uid))
@@ -20,22 +45,19 @@ service firebase.storage {
     }
 
     function getUserRole() {
-      let hasEmail = 'email' in request.auth.token && request.auth.token.email != null;
-      let email = hasEmail ? request.auth.token.email : '';
-      return (
-        'role' in request.auth.token && request.auth.token.role is string && request.auth.token.role.size() > 0
-          ? request.auth.token.role
-          : (hasEmail && firestore.exists(/databases/(default)/documents/roles/$(email))
-              ? firestore.get(/databases/(default)/documents/roles/$(email)).data.level
-              : 'Viewer')
-      );
+      let email = normalizedEmail();
+      return isBreakGlassAdmin()
+        ? 'Admin'
+        : (email.size() > 0 && firestore.exists(/databases/(default)/documents/roles/$(email))
+            ? firestore.get(/databases/(default)/documents/roles/$(email)).data.level
+            : (hasUsableClaimRole()
+                ? request.auth.token.role
+                : 'Viewer'));
     }
 
     function isOperatorPlus() {
-      let email = 'email' in request.auth.token && request.auth.token.email != null ? request.auth.token.email : '';
       let role = getUserRole();
-      return email == 'environmentdivakencanaborneo@gmail.com'
-        || email == 'admin@divaborneo.co.id'
+      return isBreakGlassAdmin()
         || role in [
           'Operator', 'OPERATOR', 'operator',
           'Foreman', 'Supervisor',
@@ -46,10 +68,8 @@ service firebase.storage {
     }
 
     function isSuperintendentPlus() {
-      let email = 'email' in request.auth.token && request.auth.token.email != null ? request.auth.token.email : '';
       let role = getUserRole();
-      return email == 'environmentdivakencanaborneo@gmail.com'
-        || email == 'admin@divaborneo.co.id'
+      return isBreakGlassAdmin()
         || role in [
           'Environment Superintendent', 'Superintendent', 'SUPERINTENDENT', 'superintendent',
           'Environment Manager', 'Env Manager', 'Manager',

@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import Modal from './Modal';
 import { 
   ResponsiveContainer, 
@@ -248,11 +248,6 @@ export default function WasteB3View({
     const w = typeof outWeight === 'number' ? outWeight : 0;
     return round3(availableStockForSelectedOut - w);
   }, [availableStockForSelectedOut, outWeight]);
-
-  // Auto-sync kode limbah saat jenis limbah masuk berubah
-  useEffect(() => {
-    setInCode(findCatalogCode(inType));
-  }, [inType]);
 
   // Reset form Masuk
   const resetInForm = () => {
@@ -1234,9 +1229,19 @@ export default function WasteB3View({
                   <select
                     id="waste-in-type"
                     value={inType}
-                    onChange={(e) => setInType(e.target.value)}
+                    onChange={(e) => {
+                      const nextType = e.target.value;
+                      setInType(nextType);
+                      const catalogCode = findCatalogCode(nextType);
+                      if (catalogCode && catalogCode !== 'N/A') {
+                        setInCode(catalogCode);
+                      }
+                    }}
                     className="w-full px-3 py-2 text-xs"
                   >
+                    {inType && !wasteB3Catalog.some((x) => x.name === inType) && (
+                      <option value={inType}>{inType}</option>
+                    )}
                     {wasteB3Catalog.map((x) => (
                       <option key={x.catalogKey || `${x.code}-${x.name}`} value={x.name}>{x.name}</option>
                     ))}
@@ -1305,9 +1310,12 @@ export default function WasteB3View({
                   <input
                     id="waste-in-code"
                     type="text"
-                    readOnly
+                    required
+                    maxLength={50}
+                    placeholder="Contoh: A102d"
                     value={inCode}
-                    className="w-full bg-neon-amber/10 border-neon-amber/35 px-3 py-2 text-xs text-neon-amber font-mono font-bold cursor-not-allowed"
+                    onChange={(e) => setInCode(e.target.value)}
+                    className="w-full bg-bg-0 border-neon-amber/40 px-3 py-2 text-xs text-neon-amber font-mono font-bold focus:border-neon-amber"
                   />
                 </div>
                 <div>
@@ -1712,6 +1720,9 @@ export default function WasteB3View({
                     onChange={(e) => setOutType(e.target.value)}
                     className="w-full px-3 py-2 text-xs"
                   >
+                    {outType && !wasteB3Catalog.some((x) => x.name === outType) && (
+                      <option value={outType}>{outType}</option>
+                    )}
                     {wasteB3Catalog.map((x, ci) => (
                       <option key={ci} value={x.name}>{x.name}</option>
                     ))}

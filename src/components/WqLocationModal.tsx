@@ -15,6 +15,7 @@ interface WqLocationModalProps {
   onClose: () => void;
   locations: WqLocation[];
   canManage: boolean;
+  onLocationUpdated?: (updated: WqLocation, previousCode: string) => void;
 }
 
 export default function WqLocationModal({
@@ -22,6 +23,7 @@ export default function WqLocationModal({
   onClose,
   locations,
   canManage,
+  onLocationUpdated,
 }: WqLocationModalProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -77,13 +79,18 @@ export default function WqLocationModal({
 
     try {
       setIsSubmitting(true);
-      await wqLocationService.update(id, {
+      const updatedFields = {
         code: cleanCode,
         name: cleanName,
         defaultSource: cleanSource,
         docSuffix: editDocSuffix.trim(),
         kelasAir: editKelasAir,
-      });
+      };
+      const existingLoc = locations.find((l) => l.id === id);
+      await wqLocationService.update(id, updatedFields);
+      if (existingLoc && onLocationUpdated) {
+        onLocationUpdated({ ...existingLoc, ...updatedFields }, existingLoc.code);
+      }
       setEditingId(null);
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal mengubah titik sampling.');
@@ -107,12 +114,23 @@ export default function WqLocationModal({
     setErrorMsg(null);
 
     const cleanCode = code.trim().toUpperCase();
-    if (!cleanCode) {
-      setErrorMsg('Kode titik sampling wajib diisi.');
+    const cleanName = name.trim();
+    const cleanSource = defaultSource.trim();
+
+    if (cleanCode.length < 2 || cleanCode.length > 20) {
+      setErrorMsg('Kode / ID titik wajib 2–20 karakter.');
+      return;
+    }
+    if (cleanName.length < 3) {
+      setErrorMsg('Nama titik sampling minimal 3 karakter.');
+      return;
+    }
+    if (cleanSource.length < 2) {
+      setErrorMsg('Sumber air limbah default minimal 2 karakter.');
       return;
     }
 
-    if (locations.some((l) => l.code.toUpperCase() === cleanCode)) {
+    if (locations.some((l) => l.code.trim().toUpperCase() === cleanCode)) {
       setErrorMsg(`Titik sampling dengan kode ${cleanCode} sudah terdaftar.`);
       return;
     }

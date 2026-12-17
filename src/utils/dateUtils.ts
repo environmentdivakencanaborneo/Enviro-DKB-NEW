@@ -198,3 +198,21 @@ export function getDayNameIndonesian(dateStr: string): string {
   return days[dt.getUTCDay()] || '';
 }
 
+/**
+ * Menormalkan input jam sampling (mendukung pemisah ":" maupun ".", serta jam 1 digit mis. "8:00" / "08.00")
+ * menjadi format standar "HH:mm". Mengembalikan `fallback` jika string kosong atau di luar rentang 00:00–23:59.
+ */
+export function normalizeSampleTimeHHmm(raw?: string, fallback = ''): string {
+  const trimmed = (raw || '').trim();
+  if (!trimmed) return fallback;
+  const colonNormalized = trimmed.replace(/\./g, ':');
+  const m = colonNormalized.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return fallback;
+  const hour = Number(m[1]);
+  const minute = Number(m[2]);
+  if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
+    return fallback;
+  }
+  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
+}
+
