@@ -50,7 +50,7 @@ import {
   normalizeModuleKey,
 } from '../services/permissionService';
 import { auditService } from '../services/auditService';
-import { ROLES, MANAGER_ASSIGNABLE_ROLES, roleDocIdFor } from '../utils/roles';
+import { ROLES, MANAGER_ASSIGNABLE_ROLES, isBreakGlassEmail, normalizeRole, roleDocIdFor } from '../utils/roles';
 import {
   classifyReconciliationRows,
   validateReconciliationCommitInput,
@@ -513,8 +513,10 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
   }, [rolesDocs]);
 
   const getAuthoritativeRole = (u: UserProfile): string => {
+    if (isBreakGlassEmail(u.email)) return 'Admin';
     const key = (u.email || '').toLowerCase().trim();
-    return (key && rolesByEmailMap.get(key)) || 'Viewer';
+    const mapped = key ? rolesByEmailMap.get(key) : undefined;
+    return mapped ? normalizeRole(mapped) : 'Viewer';
   };
 
   const isSelfUser = (u: UserProfile): boolean => {
@@ -527,6 +529,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
 
   const canActOnTargetUser = (u: UserProfile): boolean => {
     if (isSelfUser(u)) return false;
+    if (!isStrictAdminUser && isBreakGlassEmail(u.email)) return false;
     if (isStrictAdminUser) return true;
     const authRole = getAuthoritativeRole(u);
     return (MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(authRole);
@@ -555,6 +558,13 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     try {
       const batch = writeBatch(db);
       const userRef = doc(db, 'users', approveUserTarget.uid);
+      const canonicalApproveRole = isBreakGlassEmail(approveUserTarget.email)
+        ? 'Admin'
+        : normalizeRole(selectedApproveRole);
+      if (!isStrictAdminUser && !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(canonicalApproveRole)) {
+        pushGlobalToast('Environment Manager hanya dapat menetapkan peran hingga Environment Superintendent.', 'error');
+        return;
+      }
       const userUpdatePayload: Record<string, any> = {
         status: 'Active',
         isApproved: true,
@@ -564,7 +574,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         updatedAt: serverTimestamp(),
       };
       if (isStrictAdminUser) {
-        userUpdatePayload.role = selectedApproveRole;
+        userUpdatePayload.role = canonicalApproveRole;
       }
 
       batch.update(userRef, userUpdatePayload);
@@ -575,12 +585,19 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
           doc(db, 'roles', normalizedRoleId),
           {
             email: normalizedRoleId,
-            level: selectedApproveRole,
+            level: canonicalApproveRole,
             updatedAt: serverTimestamp(),
             updatedBy: currentUser.email,
           },
           { merge: true }
         );
+        if (isStrictAdminUser) {
+          for (const existingDoc of rolesDocs) {
+            if (existingDoc.id !== normalizedRoleId && roleDocIdFor(existingDoc.email || existingDoc.id) === normalizedRoleId) {
+              batch.delete(doc(db, 'roles', existingDoc.id));
+            }
+          }
+        }
       }
 
       const logId = `LOG-${crypto.randomUUID()}`;
@@ -616,6 +633,10 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     if (!rejectUserTarget || !rejectUserTarget.uid) return;
     if (isSelfUser(rejectUserTarget)) {
       pushGlobalToast('Tidak dapat menolak akun milik sendiri.', 'error');
+      return;
+    }
+    if (!canActOnTargetUser(rejectUserTarget)) {
+      pushGlobalToast('Anda tidak memiliki kewenangan untuk menolak pendaftaran akun ini.', 'error');
       return;
     }
     if (!rejectReason.trim()) {
@@ -873,11 +894,16 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       pushGlobalToast('Tidak dapat mengubah peran akun milik sendiri.', 'error');
       return;
     }
+    if (isBreakGlassEmail(editRoleTarget.email)) {
+      pushGlobalToast('Peran akun Admin darurat (break-glass) selalu Admin dan tidak dapat diturunkan.', 'warning');
+      return;
+    }
     const oldAuthRole = getAuthoritativeRole(editRoleTarget);
+    const canonicalNewRole = normalizeRole(selectedNewRole);
     if (!isStrictAdminUser) {
       if (
         !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(oldAuthRole) ||
-        !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(selectedNewRole)
+        !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(canonicalNewRole)
       ) {
         pushGlobalToast('Environment Manager hanya dapat mengelola peran hingga Environment Superintendent.', 'error');
         return;
@@ -887,7 +913,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       const batch = writeBatch(db);
       if (isStrictAdminUser) {
         batch.update(doc(db, 'users', editRoleTarget.uid), {
-          role: selectedNewRole,
+          role: canonicalNewRole,
           updatedAt: serverTimestamp(),
         });
       }
@@ -895,10 +921,17 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         const normalizedRoleId = roleDocIdFor(editRoleTarget.email);
         batch.set(doc(db, 'roles', normalizedRoleId), {
           email: normalizedRoleId,
-          level: selectedNewRole,
+          level: canonicalNewRole,
           updatedAt: serverTimestamp(),
           updatedBy: currentUser.email,
         }, { merge: true });
+        if (isStrictAdminUser) {
+          for (const existingDoc of rolesDocs) {
+            if (existingDoc.id !== normalizedRoleId && roleDocIdFor(existingDoc.email || existingDoc.id) === normalizedRoleId) {
+              batch.delete(doc(db, 'roles', existingDoc.id));
+            }
+          }
+        }
       }
       const logId = `LOG-${crypto.randomUUID()}`;
       batch.set(doc(db, 'audit_logs', logId), {
@@ -912,14 +945,14 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         collection: 'roles',
         recordId: (editRoleTarget.email || editRoleTarget.uid).slice(0, 128),
         action: 'role_change',
-        details: `CHANGE_ROLE: ${editRoleTarget.email} role changed from ${oldAuthRole} to ${selectedNewRole} by ${currentUser.email}`.slice(0, 995),
+        details: `CHANGE_ROLE: ${editRoleTarget.email} role changed from ${oldAuthRole} to ${canonicalNewRole} by ${currentUser.email}`.slice(0, 995),
         beforeData: { role: oldAuthRole },
-        afterData: { role: selectedNewRole },
+        afterData: { role: canonicalNewRole },
         status: 'SUCCESS',
         source: 'client',
       });
       await batch.commit();
-      triggerToast(`Peran pengguna ${editRoleTarget.email} berhasil diubah ke ${selectedNewRole}.`);
+      triggerToast(`Peran pengguna ${editRoleTarget.email} berhasil diubah ke ${canonicalNewRole}.`);
       setEditRoleTarget(null);
     } catch (err: any) {
       pushGlobalToast("Gagal memperbarui peranan: " + (err?.message || 'Unknown error'), 'error');

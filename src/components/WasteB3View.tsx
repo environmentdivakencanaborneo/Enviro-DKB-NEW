@@ -124,7 +124,7 @@ export default function WasteB3View({
   const allowCorrectionOverride = canOverrideShortfall ?? canDelete;
   const allowManageMaster = canManageMaster ?? canDelete;
   const [activeTab, setActiveTab] = useState<'status' | 'intake' | 'outflow' | 'master'>('status');
-  const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; type: 'in' | 'out'; message: string } | null>(null);
+  const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; type: 'in' | 'out' | 'rule' | 'tps'; message: string } | null>(null);
   const [deleteReason, setDeleteReason] = useState('');
 
   // Filter tanggal potong historis (asOfDate)
@@ -2239,13 +2239,16 @@ export default function WasteB3View({
                               </button>
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  try {
-                                    await wasteStorageRuleService.delete(r.id);
-                                    triggerToast('Aturan masa simpan dihapus.', 'info');
-                                  } catch (err) {
-                                    handleGlobalError(err, 'Hapus Aturan Masa Simpan LB3');
+                                onClick={() => {
+                                  if (!allowManageMaster) {
+                                    onUnauthorizedAction?.('Hapus Aturan Masa Simpan LB3');
+                                    return;
                                   }
+                                  setDeleteConfirm({
+                                    id: r.id,
+                                    type: 'rule',
+                                    message: `Apakah Anda yakin ingin menghapus aturan masa simpan "${r.wasteCode} — ${r.wasteName}"?`,
+                                  });
                                 }}
                                 className="p-1.5 text-neon-red bg-neon-red/10 rounded-lg cursor-pointer"
                               >
@@ -2376,13 +2379,16 @@ export default function WasteB3View({
                               </button>
                               <button
                                 type="button"
-                                onClick={async () => {
-                                  try {
-                                    await tpsLocationService.delete(t.id);
-                                    triggerToast('Master TPS dihapus.', 'info');
-                                  } catch (err) {
-                                    handleGlobalError(err, 'Hapus Master TPS LB3');
+                                onClick={() => {
+                                  if (!allowManageMaster) {
+                                    onUnauthorizedAction?.('Hapus Master TPS LB3');
+                                    return;
                                   }
+                                  setDeleteConfirm({
+                                    id: t.id,
+                                    type: 'tps',
+                                    message: `Apakah Anda yakin ingin menghapus master lokasi TPS "${t.name}"?`,
+                                  });
                                 }}
                                 className="p-1.5 text-neon-red bg-neon-red/10 rounded-lg cursor-pointer"
                               >
@@ -2421,18 +2427,20 @@ export default function WasteB3View({
             <p className="text-xs text-text-mid mt-3 leading-relaxed">
               {deleteConfirm.message}
             </p>
-            <div className="mt-3">
-              <label className="block text-[10.5px] font-bold uppercase text-text-mid mb-1">
-                Alasan Penghapusan (Audit Trail)
-              </label>
-              <input
-                type="text"
-                value={deleteReason}
-                onChange={(e) => setDeleteReason(e.target.value)}
-                placeholder="Contoh: Duplikasi pencatatan / koreksi manifest"
-                className="w-full px-3 py-1.5 text-xs"
-              />
-            </div>
+            {(deleteConfirm.type === 'in' || deleteConfirm.type === 'out') && (
+              <div className="mt-3">
+                <label className="block text-[10.5px] font-bold uppercase text-text-mid mb-1">
+                  Alasan Penghapusan (Audit Trail)
+                </label>
+                <input
+                  type="text"
+                  value={deleteReason}
+                  onChange={(e) => setDeleteReason(e.target.value)}
+                  placeholder="Contoh: Duplikasi pencatatan / koreksi manifest"
+                  className="w-full px-3 py-1.5 text-xs"
+                />
+              </div>
+            )}
             <div className="flex justify-end gap-2 mt-5">
               <button
                 type="button"
@@ -2451,11 +2459,18 @@ export default function WasteB3View({
                   try {
                     if (type === 'in') {
                       await onDeleteIn(id, reason);
-                    } else {
+                    } else if (type === 'out') {
                       await onDeleteOut(id, reason);
+                    } else if (type === 'rule') {
+                      await wasteStorageRuleService.delete(id);
+                      triggerToast('Aturan masa simpan dihapus.', 'info');
+                    } else if (type === 'tps') {
+                      await tpsLocationService.delete(id);
+                      triggerToast('Master TPS dihapus.', 'info');
                     }
-                  } catch {
-                    // Ditangani oleh toast
+                  } catch (err) {
+                    if (type === 'rule') handleGlobalError(err, 'Hapus Aturan Masa Simpan LB3');
+                    else if (type === 'tps') handleGlobalError(err, 'Hapus Master TPS LB3');
                   }
                 }}
                 className="px-3.5 py-2 rounded-xl text-xs neon-btn-danger font-bold transition-colors cursor-pointer"

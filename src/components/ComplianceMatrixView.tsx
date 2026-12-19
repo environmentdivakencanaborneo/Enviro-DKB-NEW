@@ -44,6 +44,7 @@ export default function ComplianceMatrixView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
 
   const [formData, setFormData] = useState<Partial<ComplianceMatrixData>>({
     period: 'H1-' + new Date().getFullYear(),
@@ -88,6 +89,7 @@ export default function ComplianceMatrixView({
     } else {
       if (!allowedCreate) return onUnauthorizedAction("Tambah Evaluasi RKL-RPL (Khusus Environment Superintendent ke atas)");
     }
+    if (isSubmitting) return;
     setFormError(null);
 
     const period = (formData.period || '').trim();
@@ -98,6 +100,12 @@ export default function ComplianceMatrixView({
 
     if ((!editingId || allowedFullEdit) && (!period || !impactDetails || !target)) {
       const msg = 'Periode evaluasi, rincian dampak, dan target pemenuhan wajib diisi lengkap.';
+      setFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
+    if (evidenceUrl && !/^https?:\/\//i.test(evidenceUrl)) {
+      const msg = 'Tautan bukti ketaatan harus diawali http:// atau https://.';
       setFormError(msg);
       triggerToast(msg, 'warning');
       return;
@@ -147,12 +155,16 @@ export default function ComplianceMatrixView({
 
   const handleDelete = async (id: string) => {
     if (!allowedDelete) return onUnauthorizedAction("Hapus Item Matriks Ketaatan");
+    if (isDeleting) return;
     try {
+      setIsDeleting(true);
       await complianceMatrixService.delete(id);
       triggerToast('Item matriks ketaatan berhasil dihapus.', 'success');
       setDeleteConfirm(null);
     } catch (e: any) {
       triggerToast("Gagal menghapus: " + (e?.message || 'Error'), 'error');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -481,8 +493,8 @@ export default function ComplianceMatrixView({
                 </h3>
                 <p className="text-xs text-text-mid mt-4 leading-relaxed">{deleteConfirm.message}</p>
                 <div className="flex gap-2.5 justify-end mt-6">
-                  <button onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer">Batal</button>
-                  <button onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs font-bold neon-btn-danger rounded-xl cursor-pointer">Hapus Permanen</button>
+                  <button type="button" disabled={isDeleting} onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer disabled:opacity-50">Batal</button>
+                  <button type="button" disabled={isDeleting} onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs font-bold neon-btn-danger rounded-xl cursor-pointer disabled:opacity-50">{isDeleting ? 'Menghapus...' : 'Hapus Permanen'}</button>
                 </div>
               </div>
             </div>

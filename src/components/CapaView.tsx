@@ -48,6 +48,8 @@ export default function CapaView({
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [newStatus, setNewStatus] = useState('');
   const [statusNotes, setStatusNotes] = useState('');
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [formError, setFormError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
 
   const [formData, setFormData] = useState<Partial<CapaData>>({
@@ -86,17 +88,62 @@ export default function CapaView({
   const handleSave = async () => {
     if (!canEdit) return onUnauthorizedAction("Simpan Temuan CAPA");
     if (isSaving) return;
+    setFormError(null);
+
+    const title = (formData.title || '').trim();
+    const description = (formData.description || '').trim();
+    const correctiveAction = (formData.correctiveAction || '').trim();
+    const pic = (formData.pic || '').trim();
+    if (title.length < 3) {
+      setFormError('Judul temuan wajib diisi minimal 3 karakter.');
+      return;
+    }
+    if (description.length < 5) {
+      setFormError('Deskripsi ketidaksesuaian wajib diisi minimal 5 karakter.');
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(formData.discoveryDate || '') || !/^\d{4}-\d{2}-\d{2}$/.test(formData.targetDate || '')) {
+      setFormError('Tanggal ditemukan dan target selesai wajib berformat YYYY-MM-DD.');
+      return;
+    }
+    if (pic.length < 2) {
+      setFormError('PIC / Departemen wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (correctiveAction.length < 3) {
+      setFormError('Tindakan perbaikan langsung (Corrective Action) wajib diisi minimal 3 karakter.');
+      return;
+    }
+
+    const sanitizedPayload: Partial<CapaData> = {
+      source: formData.source || 'Audit Eksternal',
+      title,
+      description,
+      severity: formData.severity || 'NC Minor',
+      discoveryDate: formData.discoveryDate,
+      targetDate: formData.targetDate,
+      pic,
+      why1: (formData.why1 || '').trim(),
+      why2: (formData.why2 || '').trim(),
+      why3: (formData.why3 || '').trim(),
+      why4: (formData.why4 || '').trim(),
+      why5: (formData.why5 || '').trim(),
+      rootCause: (formData.rootCause || '').trim(),
+      correctiveAction,
+      preventiveAction: (formData.preventiveAction || '').trim(),
+      status: formData.status || 'Terbuka',
+    };
 
     try {
       setIsSaving(true);
       if (editingId) {
-        await capaService.update(editingId, formData);
+        await capaService.update(editingId, sanitizedPayload);
         triggerToast('Temuan CAPA berhasil diperbarui.', 'success');
       } else {
         await capaService.add({
-          ...(formData as any),
+          ...(sanitizedPayload as any),
           history: [{
-            status: formData.status,
+            status: sanitizedPayload.status,
             notes: 'Temuan dicatat',
             updatedAt: new Date().toISOString(),
             updatedBy: userEmail || 'unknown'
@@ -107,6 +154,8 @@ export default function CapaView({
       setFormOpen(false);
       setEditingId(null);
     } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal menyimpan temuan CAPA.';
+      setFormError(msg);
       handleGlobalError(error, 'Simpan Temuan CAPA');
     } finally {
       setIsSaving(false);
@@ -134,11 +183,16 @@ export default function CapaView({
   const handleUpdateStatus = async () => {
     if (!canEdit) return onUnauthorizedAction("Update Status CAPA");
     if (!selectedFinding || isSaving) return;
+    setStatusError(null);
+    if (statusNotes.trim().length < 3) {
+      setStatusError('Catatan progres wajib diisi minimal 3 karakter.');
+      return;
+    }
     try {
       setIsSaving(true);
       const historyEntry: CapaHistory = {
         status: newStatus as any,
-        notes: statusNotes,
+        notes: statusNotes.trim(),
         updatedAt: new Date().toISOString(),
         updatedBy: userEmail || 'unknown'
       };
@@ -147,6 +201,8 @@ export default function CapaView({
       setStatusModalOpen(false);
       setSelectedFinding(null);
     } catch (error: unknown) {
+      const msg = error instanceof Error ? error.message : 'Gagal memperbarui status CAPA.';
+      setStatusError(msg);
       handleGlobalError(error, 'Update Status CAPA');
     } finally {
       setIsSaving(false);
@@ -188,6 +244,7 @@ export default function CapaView({
               onClick={() => {
                 if (!canEdit) return onUnauthorizedAction("Tambah Temuan Baru");
                 setEditingId(null);
+                setFormError(null);
                 setFormData({
                   source: 'Audit Eksternal',
                   title: '',
@@ -361,9 +418,11 @@ export default function CapaView({
                       </button>
                       <button 
                         onClick={() => {
+                          if (!canEdit) return onUnauthorizedAction("Update Status CAPA");
                           setSelectedFinding(finding);
                           setNewStatus(finding.status);
                           setStatusNotes('');
+                          setStatusError(null);
                           setStatusModalOpen(true);
                         }}
                         className="px-3.5 py-2 border border-border-neon hover:bg-bg-2 text-text-hi text-xs font-bold rounded-xl transition-all cursor-pointer bg-bg-2/70"
@@ -374,7 +433,25 @@ export default function CapaView({
                         onClick={() => {
                           if (!canEdit) return onUnauthorizedAction("Edit Temuan CAPA");
                           setEditingId(finding.id);
-                          setFormData(finding);
+                          setFormError(null);
+                          setFormData({
+                            source: finding.source,
+                            title: finding.title,
+                            description: finding.description,
+                            severity: finding.severity,
+                            discoveryDate: finding.discoveryDate,
+                            targetDate: finding.targetDate,
+                            pic: finding.pic,
+                            why1: finding.why1 || '',
+                            why2: finding.why2 || '',
+                            why3: finding.why3 || '',
+                            why4: finding.why4 || '',
+                            why5: finding.why5 || '',
+                            rootCause: finding.rootCause || '',
+                            correctiveAction: finding.correctiveAction,
+                            preventiveAction: finding.preventiveAction || '',
+                            status: finding.status,
+                          });
                           setFormOpen(true);
                         }}
                         className="px-3.5 py-2 border border-border-neon hover:bg-bg-2 text-text-hi text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 bg-bg-2/70"
@@ -506,6 +583,11 @@ export default function CapaView({
                   <div className="bg-bg-2/50 p-3 rounded-xl border border-border-subtle text-xs font-mono text-text-mid">
                     <strong className="text-text-hi">ID Temuan:</strong> {selectedFinding.id}
                   </div>
+                  {statusError && (
+                    <div className="p-2.5 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
+                      {statusError}
+                    </div>
+                  )}
                   
                   <div>
                     <label className="block text-[10px] font-bold text-text-mid tracking-wider uppercase mb-1.5 font-mono">Status Baru</label>
@@ -534,17 +616,17 @@ export default function CapaView({
 
                   <div className="flex gap-2.5 justify-end pt-4 border-t border-border-neon">
                     <button 
-                      onClick={() => setStatusModalOpen(false)}
+                      onClick={() => { setStatusModalOpen(false); setStatusError(null); }}
                       className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl transition-all cursor-pointer"
                     >
                       Batal
                     </button>
                     <button 
                       onClick={handleUpdateStatus}
-                      disabled={!statusNotes.trim()}
+                      disabled={isSaving}
                       className="px-5 py-2.5 text-xs neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer"
                     >
-                      Simpan Riwayat
+                      {isSaving ? 'Menyimpan...' : 'Simpan Riwayat'}
                     </button>
                   </div>
                 </div>
@@ -568,6 +650,11 @@ export default function CapaView({
                   </button>
                 </div>
                 <div className="p-6 overflow-y-auto text-left space-y-6">
+                  {formError && (
+                    <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
+                      {formError}
+                    </div>
+                  )}
                   
                   {/* Basic Info */}
                   <div className="bg-bg-2/40 p-5 rounded-[18px] border border-border-subtle space-y-4">
@@ -670,14 +757,14 @@ export default function CapaView({
                   )}
                   <div className="flex gap-2.5 ml-auto">
                     <button 
-                      onClick={() => setFormOpen(false)}
+                      onClick={() => { setFormOpen(false); setFormError(null); }}
                       className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl transition-all cursor-pointer"
                     >
                       Batal
                     </button>
                     <button 
                       onClick={handleSave}
-                      disabled={isSaving || !formData.title || !formData.description || !formData.correctiveAction}
+                      disabled={isSaving}
                       className="px-5 py-2.5 text-xs neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer flex items-center gap-2"
                     >
                       <Save size={14}/> {isSaving ? 'Menyimpan...' : 'Simpan Data'}

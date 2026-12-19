@@ -14,6 +14,7 @@ import { domesticWastewaterService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
 import { triggerToast } from '../utils/errorHandler';
+import { isValidCalendarDate } from '../utils/validation';
 import {
   evaluateSampleCompliance,
   formatLocaleNumberStrict,
@@ -194,6 +195,7 @@ export default function DomesticWastewaterView({
     setCorrectionReason('');
     setOfficer('');
     setNotes('');
+    setFormError(null);
   };
 
   const openCreate = () => {
@@ -239,7 +241,14 @@ export default function DomesticWastewaterView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Pemantauan Air Limbah Domestik');
+    if (isSaving) return;
     setFormError(null);
+    if (!isValidCalendarDate(date)) {
+      const msg = 'Tanggal sampling tidak valid.';
+      setFormError(msg);
+      triggerToast(msg, 'warning');
+      return;
+    }
     if (!facilityName.trim() || !officer.trim()) {
       const msg = 'Nama fasilitas IPAL dan petugas/lab penguji wajib diisi.';
       setFormError(msg);
@@ -301,7 +310,9 @@ export default function DomesticWastewaterView({
       setShowModal(false);
       resetForm();
     } catch (err: any) {
-      triggerToast(err?.message || 'Gagal menyimpan data air limbah domestik.', 'error');
+      const msg = err?.message || 'Gagal menyimpan data air limbah domestik.';
+      setFormError(msg);
+      triggerToast(msg, 'error');
     } finally {
       setIsSaving(false);
     }
@@ -310,6 +321,7 @@ export default function DomesticWastewaterView({
   const handleDelete = async () => {
     if (!deleteTarget) return;
     if (!canDelete) return onUnauthorizedAction('Hapus Pemantauan Air Limbah Domestik');
+    if (isSaving) return;
     try {
       setIsSaving(true);
       await domesticWastewaterService.delete(deleteTarget.id);
@@ -717,10 +729,10 @@ export default function DomesticWastewaterView({
                 Data pemantauan <strong>{deleteTarget.facilityName}</strong> tanggal {deleteTarget.date} akan dihapus.
               </p>
               <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
+                <button type="button" disabled={isSaving} onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">
                   Batal
                 </button>
-                <button type="button" disabled={isSaving} onClick={handleDelete} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer">
+                <button type="button" disabled={isSaving} onClick={handleDelete} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50">
                   {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
                 </button>
               </div>

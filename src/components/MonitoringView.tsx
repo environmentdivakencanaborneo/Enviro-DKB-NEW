@@ -200,6 +200,7 @@ export default function MonitoringView({
   const [isSurfaceSubmitting, setIsSurfaceSubmitting] = useState(false);
   const [surfaceFormError, setSurfaceFormError] = useState<string | null>(null);
   const [isRainSubmitting, setIsRainSubmitting] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [rainFormError, setRainFormError] = useState<string | null>(null);
   const [surfaceFilterLoc, setSurfaceFilterLoc] = useState('');
   const [surfaceFilterStatus, setSurfaceFilterStatus] = useState('');
@@ -772,6 +773,7 @@ export default function MonitoringView({
   // Submit water
   const handleWaterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isWaterSubmitting) return;
     setWaterFormError(null);
 
     if (!wDate) {
@@ -3229,7 +3231,7 @@ export default function MonitoringView({
 
       <Modal
         isOpen={Boolean(deleteConfirm)}
-        onClose={() => setDeleteConfirm(null)}
+        onClose={() => { if (!isDeleting) setDeleteConfirm(null); }}
         id="delete-confirm-modal-mon"
         titleId="mon-delete-title"
         maxWidthClass="max-w-sm"
@@ -3247,16 +3249,19 @@ export default function MonitoringView({
               <div className="flex justify-end gap-2 mt-5">
                 <button
                   type="button"
+                  disabled={isDeleting}
                   onClick={() => setDeleteConfirm(null)}
-                  className="px-3.5 py-2 rounded-xl text-xs bg-bg-2 border border-border-neon text-text-mid hover:text-text-hi font-bold transition-colors cursor-pointer"
+                  className="px-3.5 py-2 rounded-xl text-xs bg-bg-2 border border-border-neon text-text-mid hover:text-text-hi font-bold transition-colors cursor-pointer disabled:opacity-50"
                 >
                   Batal
                 </button>
                 <button
                   type="button"
+                  disabled={isDeleting}
                   onClick={async () => {
+                    if (isDeleting) return;
                     const { id, type } = deleteConfirm;
-                    setDeleteConfirm(null);
+                    setIsDeleting(true);
                     try {
                       if (type === 'water') {
                         await onDeleteWastewater(id);
@@ -3265,13 +3270,16 @@ export default function MonitoringView({
                       } else {
                         await onDeleteRainfall(id);
                       }
+                      setDeleteConfirm(null);
                     } catch (err: any) {
-                      triggerToast('Gagal menghapus data: ' + err.message, 'error');
+                      triggerToast('Gagal menghapus data: ' + (err?.message || 'Terjadi kesalahan'), 'error');
+                    } finally {
+                      setIsDeleting(false);
                     }
                   }}
-                  className="neon-btn-danger px-3.5 py-2 rounded-xl text-xs transition-colors cursor-pointer"
+                  className="neon-btn-danger px-3.5 py-2 rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-50"
                 >
-                  Hapus
+                  {isDeleting ? 'Menghapus...' : 'Hapus'}
                 </button>
               </div>
           </>

@@ -79,21 +79,25 @@ service cloud.firestore {
       return getFeatureFlags().get('roleClaims', false) == true;
     }
 
-    // Helper: [K-03] Baca Custom Claims saat flag roleClaims aktif; fallback ke /roles/{email} atau 'Viewer'
+    // Helper: [K-03] Baca status break-glass, Custom Claims (saat flag roleClaims aktif), /roles/{email}, atau 'Viewer'
     function getUserRole() {
       let hasEmail = request.auth.token != null && 'email' in request.auth.token && request.auth.token.email != null;
       let email = hasEmail ? request.auth.token.email.lower() : '';
+      let isBreakGlass = email == 'environmentdivakencanaborneo@gmail.com'
+        || email == 'admin@divaborneo.co.id';
       let hasClaimRole = isRoleClaimsEnabled()
         && request.auth.token != null
         && 'role' in request.auth.token
         && request.auth.token.role is string
         && request.auth.token.role.size() > 0;
 
-      return hasClaimRole
-        ? request.auth.token.role
-        : ((hasEmail && exists(/databases/$(database)/documents/roles/$(email)))
-          ? get(/databases/$(database)/documents/roles/$(email)).data.level
-          : 'Viewer');
+      return isBreakGlass
+        ? 'Admin'
+        : (hasClaimRole
+          ? request.auth.token.role
+          : ((hasEmail && exists(/databases/$(database)/documents/roles/$(email)))
+            ? get(/databases/$(database)/documents/roles/$(email)).data.level
+            : 'Viewer'));
     }
 
     // Helper: [SR-07] Akses darurat (Break-Glass) untuk pemulihan kegagalan sistem.

@@ -9,6 +9,7 @@ import { AirEmissionData } from '../types';
 import { airEmissionService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
+import { isValidCalendarDate } from '../utils/validation';
 import { handleGlobalError } from '../utils/errorHandler';
 import StatusBadge from './StatusBadge';
 import TableSkeleton from './TableSkeleton';
@@ -65,6 +66,7 @@ export default function AirEmissionView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AirEmissionData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [date, setDate] = useState(todayLocalISO());
@@ -146,29 +148,42 @@ export default function AirEmissionView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Data Udara & Emisi');
-    setIsSaving(true);
+    if (isSaving) return;
     setErrorMsg(null);
+
+    if (!isValidCalendarDate(date)) {
+      setErrorMsg('Tanggal pemantauan tidak valid.');
+      return;
+    }
+    if (location.trim().length < 2) {
+      setErrorMsg('Lokasi pantau wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (officer.trim().length < 2) {
+      setErrorMsg('Nama petugas pengambil sampel wajib diisi minimal 2 karakter.');
+      return;
+    }
+    const nums = [pm10, pm25, tsp, so2, no2, co, noiseDb].map(Number);
+    if (nums.some((n) => !Number.isFinite(n) || n < 0)) {
+      setErrorMsg('Seluruh nilai parameter udara, emisi, dan kebisingan harus berupa angka >= 0.');
+      return;
+    }
+    const [pm10Val, pm25Val, tspVal, so2Val, no2Val, coVal, noiseVal] = nums;
+
+    setIsSaving(true);
     try {
-      const status = evaluateAirStatus(
-        Number(pm10),
-        Number(pm25),
-        Number(tsp),
-        Number(so2),
-        Number(no2),
-        Number(co),
-        Number(noiseDb)
-      );
+      const status = evaluateAirStatus(pm10Val, pm25Val, tspVal, so2Val, no2Val, coVal, noiseVal);
       const payload: Omit<AirEmissionData, 'id'> = {
         date,
         monitoringCategory,
         location: location.trim(),
-        pm10: Number(pm10),
-        pm25: Number(pm25),
-        tsp: Number(tsp),
-        so2: Number(so2),
-        no2: Number(no2),
-        co: Number(co),
-        noiseDb: Number(noiseDb),
+        pm10: pm10Val,
+        pm25: pm25Val,
+        tsp: tspVal,
+        so2: so2Val,
+        no2: no2Val,
+        co: coVal,
+        noiseDb: noiseVal,
         status,
         officer: officer.trim(),
         labRef: labRef.trim() || undefined,
@@ -563,8 +578,9 @@ export default function AirEmissionView({
                 <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
                   <button
                     type="button"
+                    disabled={isSaving}
                     onClick={() => setShowModal(false)}
-                    className="px-4 py-2 rounded-xl border border-border-neon text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
+                    className="px-4 py-2 rounded-xl border border-border-neon text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50"
                   >
                     Batal
                   </button>
@@ -589,25 +605,31 @@ export default function AirEmissionView({
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
+                  disabled={isDeleting}
                   onClick={() => setDeleteTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-border-neon text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
+                  className="px-4 py-2 rounded-xl border border-border-neon text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50"
                 >
                   Batal
                 </button>
                 <button
                   type="button"
+                  disabled={isDeleting}
                   onClick={async () => {
+                    if (!canDelete || isDeleting) return;
+                    setIsDeleting(true);
                     try {
                       await airEmissionService.delete(deleteTarget.id);
                       setDeleteTarget(null);
                     } catch (err) {
                       handleGlobalError(err, 'Hapus Data Udara & Emisi');
                       setDeleteTarget(null);
+                    } finally {
+                      setIsDeleting(false);
                     }
                   }}
-                  className="neon-btn-danger px-4 py-2 rounded-xl text-xs cursor-pointer"
+                  className="neon-btn-danger px-4 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
                 >
-                  Hapus
+                  {isDeleting ? 'Menghapus...' : 'Hapus'}
                 </button>
               </div>
             </div>

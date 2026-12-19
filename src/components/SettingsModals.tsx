@@ -6,8 +6,8 @@
 import React, { useState, useEffect } from 'react';
 import Modal from './Modal';
 import { GoogleSyncConfig } from '../types';
-import { canAccessModule, isStrictAdmin, isSuperintendent, effectiveRole } from '../services/permissionService';
-import { ROLES, MANAGER_ASSIGNABLE_ROLES, roleDocIdFor } from '../utils/roles';
+import { canAccessModule, isAdmin, isStrictAdmin, isSuperintendent, effectiveRole } from '../services/permissionService';
+import { ROLES, MANAGER_ASSIGNABLE_ROLES, isBreakGlassEmail, normalizeRole, roleDocIdFor } from '../utils/roles';
 import { useFeatureFlags, saveFeatureFlags, type FeatureFlags } from '../services/featureFlagService';
 import {
   X,
@@ -76,7 +76,7 @@ export default function SettingsModals({
 }: SettingsModalsProps) {
   const { updateUserProfile, token: authServiceToken, connectGoogleDrive, logout: authLogout, profile } = useAuth();
   const canManageBackups = canAccessModule(profile, 'backup_restore');
-  const canManageRoles = canAccessModule(profile, 'role_management');
+  const canManageRoles = isAdmin(profile);
   const isStrictAdminUser = isStrictAdmin(profile);
   const assignableRoles = isStrictAdminUser ? ROLES : MANAGER_ASSIGNABLE_ROLES;
   const canReadConfidential = isSuperintendent(profile) || effectiveRole(profile) === 'Auditor';
@@ -399,7 +399,7 @@ export default function SettingsModals({
     setIsLoadingRoles(true);
     try {
       const snap = await getDocs(collection(db, 'roles'));
-      const list = snap.docs.map((d) => ({ email: d.id, role: d.data().level || 'Viewer' }));
+      const list = snap.docs.map((d) => ({ email: d.id, role: normalizeRole(d.data().level) }));
       setRolesList(list);
     } catch (e) {
       console.error(e);
@@ -414,12 +414,17 @@ export default function SettingsModals({
       setRoleUpdateMsg({ type: 'error', msg: 'Tidak dapat mengubah peran akun milik sendiri.' });
       return;
     }
+    if (isBreakGlassEmail(email)) {
+      setRoleUpdateMsg({ type: 'error', msg: 'Peran akun Admin darurat (break-glass) selalu Admin dan tidak dapat diubah.' });
+      return;
+    }
     const existingItem = rolesList.find((r) => r.email === email);
     const oldRole = existingItem?.role || 'Viewer';
+    const canonicalNewRole = normalizeRole(newRole);
     if (!isStrictAdminUser) {
       if (
         !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(oldRole) ||
-        !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(newRole)
+        !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(canonicalNewRole)
       ) {
         setRoleUpdateMsg({ type: 'error', msg: 'Environment Manager hanya dapat menetapkan peran hingga Environment Superintendent.' });
         return;
@@ -431,20 +436,30 @@ export default function SettingsModals({
       const normalizedRoleId = roleDocIdFor(email);
 
       if (isStrictAdminUser) {
-        const matchedUsersSnap = await getDocs(query(collection(db, 'users'), where('email', '==', email)));
+        const matchedUsersSnap = await getDocs(query(collection(db, 'users'), where('email', '==', normalizedRoleId)));
         matchedUsersSnap.forEach((userDoc) => {
           batch.update(doc(db, 'users', userDoc.id), {
-            role: newRole,
+            role: canonicalNewRole,
             updatedAt: serverTimestamp(),
           });
         });
+        if (email !== normalizedRoleId) {
+          const mixedUsersSnap = await getDocs(query(collection(db, 'users'), where('email', '==', email)));
+          mixedUsersSnap.forEach((userDoc) => {
+            batch.update(doc(db, 'users', userDoc.id), {
+              role: canonicalNewRole,
+              updatedAt: serverTimestamp(),
+            });
+          });
+          batch.delete(doc(db, 'roles', email));
+        }
       }
 
       batch.set(
         doc(db, 'roles', normalizedRoleId),
         {
           email: normalizedRoleId,
-          level: newRole,
+          level: canonicalNewRole,
           updatedAt: serverTimestamp(),
           updatedBy: auth.currentUser.email,
         },
@@ -463,19 +478,23 @@ export default function SettingsModals({
         collection: 'roles',
         recordId: normalizedRoleId.slice(0, 128),
         action: 'role_change',
-        details: `Changed role for ${email} from ${oldRole} to ${newRole}`.slice(0, 995),
+        details: `Changed role for ${email} from ${oldRole} to ${canonicalNewRole}`.slice(0, 995),
         beforeData: { role: oldRole },
-        afterData: { role: newRole },
+        afterData: { role: canonicalNewRole },
         status: 'SUCCESS',
         source: 'client',
       });
 
       await batch.commit();
-      setRolesList((prev) => prev.map((r) => (r.email === email ? { ...r, role: newRole } : r)));
-      setRoleUpdateMsg({ type: 'success', msg: `Berhasil mengubah role ${email}` });
+      setRolesList((prev) =>
+        prev
+          .map((r) => (r.email === email ? { email: normalizedRoleId, role: canonicalNewRole } : r))
+          .filter((r, idx, arr) => arr.findIndex((x) => x.email === r.email) === idx)
+      );
+      setRoleUpdateMsg({ type: 'success', msg: `Berhasil mengubah peran ${normalizedRoleId}` });
       setTimeout(() => setRoleUpdateMsg(null), 3000);
     } catch (e: any) {
-      setRoleUpdateMsg({ type: 'error', msg: e.message || 'Gagal mengubah role' });
+      setRoleUpdateMsg({ type: 'error', msg: e.message || 'Gagal mengubah peran' });
     }
   };
 
@@ -1383,18 +1402,24 @@ export default function SettingsModals({
                   ) : (
                     rolesList.map((item, idx) => {
                       const isSelf = item.email.toLowerCase() === (auth.currentUser?.email || user?.email || '').toLowerCase();
-                      const canEditTarget = !isSelf && (isStrictAdminUser || (MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(item.role));
+                      const isBreakGlassTarget = isBreakGlassEmail(item.email);
+                      const displayRole = isBreakGlassTarget ? 'Admin' : item.role;
+                      const canEditTarget = !isSelf && !isBreakGlassTarget && (isStrictAdminUser || (MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(displayRole));
+                      const hasRoleInAssignable = (assignableRoles as readonly string[]).includes(displayRole);
                       return (
                       <div key={idx} className="flex items-center justify-between p-2 bg-bg-0/60 border border-border-subtle rounded-xl">
                         <span className="text-[10px] font-mono text-text-mid">
-                          {item.email}{isSelf ? ' (Anda)' : ''}
+                          {item.email}{isSelf ? ' (Anda)' : isBreakGlassTarget ? ' (Admin Darurat)' : ''}
                         </span>
                         <select
                           disabled={!canEditTarget}
                           className="text-[10px] font-bold uppercase px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
-                          value={item.role}
+                          value={displayRole}
                           onChange={(e) => handleRoleChange(item.email, e.target.value)}
                         >
+                          {!hasRoleInAssignable && (
+                            <option value={displayRole} disabled>{displayRole}</option>
+                          )}
                           {assignableRoles.map((r) => (
                             <option key={r} value={r}>{r}</option>
                           ))}

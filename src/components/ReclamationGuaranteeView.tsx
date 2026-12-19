@@ -16,6 +16,7 @@ import {
 import { exportToExcel } from '../services/exportService';
 import { calculateGuaranteeMetrics } from '../utils/guaranteeMetrics';
 import { daysUntilLocal, todayLocalISO } from '../utils/dateUtils';
+import { isValidCalendarDate } from '../utils/validation';
 import { handleGlobalError, triggerToast } from '../utils/errorHandler';
 import {
   DEFAULT_GUARANTEE_TYPES,
@@ -82,6 +83,7 @@ export default function ReclamationGuaranteeView({
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ReclamationGuarantee | null>(null);
 
   const [gNo, setGNo] = useState('');
@@ -117,6 +119,7 @@ export default function ReclamationGuaranteeView({
   const [obVerificationStatus, setObVerificationStatus] = useState<'Terverifikasi' | 'Perlu verifikasi'>('Perlu verifikasi');
   const [obNotes, setObNotes] = useState('');
   const [isSavingObligation, setIsSavingObligation] = useState(false);
+  const [obligationFormError, setObligationFormError] = useState<string | null>(null);
   const [deleteObligationTarget, setDeleteObligationTarget] = useState<GuaranteeObligation | null>(null);
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -153,6 +156,7 @@ export default function ReclamationGuaranteeView({
     setGReleaseApprovedAmount('');
     setGReleaseApprovedAt('');
     setGReleaseDocNo('');
+    setFormError(null);
   };
 
   const resetObligationForm = () => {
@@ -164,10 +168,12 @@ export default function ReclamationGuaranteeView({
     setObDecreeDate('');
     setObVerificationStatus('Perlu verifikasi');
     setObNotes('');
+    setObligationFormError(null);
   };
 
   const startEdit = (item: ReclamationGuarantee) => {
     if (!canEdit) return onUnauthorizedAction('Ubah Jaminan Reklamasi');
+    setFormError(null);
     setEditingId(item.id);
     setGNo(item.guaranteeNo);
     setGPeriodYear(item.periodYear ?? (Number(item.issuedDate?.slice(0, 4)) || new Date().getFullYear()));
@@ -193,32 +199,63 @@ export default function ReclamationGuaranteeView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Jaminan Reklamasi');
+    if (isSaving) return;
+    setFormError(null);
+    const failGuarantee = (msg: string) => {
+      setFormError(msg);
+      triggerToast(msg, 'error');
+    };
 
     const trimmedNo = gNo.trim();
-    if (!trimmedNo) {
-      triggerToast('Nomor jaminan wajib diisi.', 'error');
+    if (trimmedNo.length < 2) {
+      failGuarantee('Nomor jaminan wajib diisi minimal 2 karakter.');
       return;
     }
     const isDup = guarantees.some(
       (g) => g.id !== editingId && g.guaranteeNo.trim().toLowerCase() === trimmedNo.toLowerCase()
     );
     if (isDup) {
-      triggerToast('Nomor jaminan sudah terdaftar.', 'error');
+      failGuarantee('Nomor jaminan sudah terdaftar.');
+      return;
+    }
+    if (gInst.trim().length < 2) {
+      failGuarantee('Lembaga penerbit wajib diisi minimal 2 karakter.');
+      return;
+    }
+    const valNum = Number(gValue);
+    if (!Number.isFinite(valNum) || valNum <= 0) {
+      failGuarantee('Nilai jaminan harus berupa angka > 0.');
+      return;
+    }
+    if (!isValidCalendarDate(gIssue)) {
+      failGuarantee('Tanggal penerbitan tidak valid.');
+      return;
+    }
+    if (!isValidCalendarDate(gDue)) {
+      failGuarantee('Tanggal jatuh tempo tidak valid.');
       return;
     }
     if (gDue <= gIssue) {
-      triggerToast('Tanggal jatuh tempo harus setelah tanggal penerbitan.', 'error');
+      failGuarantee('Tanggal jatuh tempo harus setelah tanggal penerbitan.');
+      return;
+    }
+    if (gReleaseRequestedAt.trim() && !isValidCalendarDate(gReleaseRequestedAt.trim())) {
+      failGuarantee('Tanggal pengajuan pencairan tidak valid.');
+      return;
+    }
+    if (gReleaseApprovedAt.trim() && !isValidCalendarDate(gReleaseApprovedAt.trim())) {
+      failGuarantee('Tanggal persetujuan pencairan tidak valid.');
       return;
     }
     const yearNum = Number(gPeriodYear);
-    if (isNaN(yearNum) || yearNum < 2000 || yearNum > 2100) {
-      triggerToast('Tahun jaminan harus antara 2000 hingga 2100.', 'error');
+    if (!Number.isInteger(yearNum) || yearNum < 2000 || yearNum > 2100) {
+      failGuarantee('Tahun jaminan harus bilangan bulat antara 2000 hingga 2100.');
       return;
     }
     const parsedReleaseAmount =
       gReleaseApprovedAmount.trim() === '' ? null : Number(gReleaseApprovedAmount);
-    if (parsedReleaseAmount !== null && (isNaN(parsedReleaseAmount) || parsedReleaseAmount < 0)) {
-      triggerToast('Nominal pencairan disetujui harus berupa angka >= 0.', 'error');
+    if (parsedReleaseAmount !== null && (!Number.isFinite(parsedReleaseAmount) || parsedReleaseAmount < 0)) {
+      failGuarantee('Nominal pencairan disetujui harus berupa angka >= 0.');
       return;
     }
 
@@ -230,7 +267,7 @@ export default function ReclamationGuaranteeView({
         guaranteeType: gType.trim() || 'Time Deposit',
         bankType: gBankType,
         guaranteeCategory: gCategory,
-        value: Number(gValue),
+        value: valNum,
         issuingInstitution: gInst.trim(),
         issuedDate: gIssue,
         dueDate: gDue,
@@ -249,8 +286,8 @@ export default function ReclamationGuaranteeView({
       }
       resetForm();
       setShowForm(false);
-    } catch {
-      // toast handled by App wrapper
+    } catch (err: any) {
+      setFormError(err?.message || 'Gagal menyimpan data jaminan.');
     } finally {
       setIsSaving(false);
     }
@@ -258,6 +295,7 @@ export default function ReclamationGuaranteeView({
 
   const handleAddTypeMaster = async () => {
     if (!allowMasterEdit) return onUnauthorizedAction('Kelola Master Tipe Jaminan');
+    if (isSavingTypes) return;
     const trimmed = newTypeName.trim();
     if (!trimmed) {
       triggerToast('Nama tipe instrumen tidak boleh kosong.', 'error');
@@ -285,6 +323,7 @@ export default function ReclamationGuaranteeView({
 
   const handleRemoveTypeMaster = async (typeName: string) => {
     if (!allowMasterEdit) return onUnauthorizedAction('Kelola Master Tipe Jaminan');
+    if (isSavingTypes) return;
     const current = guaranteeTypes?.types?.length ? guaranteeTypes.types : DEFAULT_GUARANTEE_TYPES.types;
     if (current.length <= 1) {
       triggerToast('Minimal satu tipe instrumen harus dipertahankan.', 'error');
@@ -307,19 +346,35 @@ export default function ReclamationGuaranteeView({
   const handleSaveObligation = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!allowMasterEdit) return onUnauthorizedAction('Kelola Kewajiban Jaminan Tahunan');
-    const amt = Number(obRequiredAmount);
-    if (obRequiredAmount.trim() === '' || isNaN(amt) || amt < 0) {
-      triggerToast('Nominal kewajiban SK wajib berupa angka >= 0.', 'error');
+    if (isSavingObligation) return;
+    setObligationFormError(null);
+    const failOb = (msg: string) => {
+      setObligationFormError(msg);
+      triggerToast(msg, 'error');
+    };
+
+    const obY = Number(obYear);
+    if (!Number.isInteger(obY) || obY < 2000 || obY > 2100) {
+      failOb('Tahun kewajiban harus bilangan bulat antara 2000 hingga 2100.');
       return;
     }
-    if (!obDecreeNo.trim()) {
-      triggerToast('Nomor SK penetapan kewajiban wajib diisi.', 'error');
+    const amt = Number(obRequiredAmount);
+    if (obRequiredAmount.trim() === '' || !Number.isFinite(amt) || amt < 0) {
+      failOb('Nominal kewajiban SK wajib berupa angka >= 0.');
+      return;
+    }
+    if (obDecreeNo.trim().length < 2) {
+      failOb('Nomor SK penetapan kewajiban wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (obDecreeDate.trim() && !isValidCalendarDate(obDecreeDate.trim())) {
+      failOb('Tanggal SK penetapan tidak valid.');
       return;
     }
     try {
       setIsSavingObligation(true);
       const payload: Omit<GuaranteeObligation, 'id'> = {
-        year: Number(obYear),
+        year: obY,
         category: obCategory,
         requiredAmount: amt,
         decreeNo: obDecreeNo.trim(),
@@ -336,7 +391,8 @@ export default function ReclamationGuaranteeView({
       }
       resetObligationForm();
       setShowObligationForm(false);
-    } catch (err) {
+    } catch (err: any) {
+      setObligationFormError(err?.message || 'Gagal menyimpan kewajiban jaminan tahunan.');
       handleGlobalError(err, 'Simpan Kewajiban Jaminan Tahunan');
     } finally {
       setIsSavingObligation(false);
@@ -642,6 +698,11 @@ export default function ReclamationGuaranteeView({
               <h4 className="text-xs font-bold uppercase tracking-wider text-neon-cyan border-b border-border-neon pb-2 font-heading">
                 {editingId ? 'Edit Penempatan Jaminan Reklamasi / Pascatambang' : 'Registrasi Penempatan Jaminan Baru'}
               </h4>
+              {formError && (
+                <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red">
+                  {formError}
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-[11px] text-text-mid font-bold mb-1 uppercase">Nomor Surat Jaminan / Bilyet *</label>
@@ -733,8 +794,8 @@ export default function ReclamationGuaranteeView({
               )}
 
               <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
-                <button type="button" onClick={() => { setShowForm(false); resetForm(); }} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">Batal</button>
-                <button type="submit" disabled={isSaving} className="px-5 py-2 neon-btn-primary text-xs rounded-xl cursor-pointer">
+                <button type="button" disabled={isSaving} onClick={() => { setShowForm(false); resetForm(); }} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">Batal</button>
+                <button type="submit" disabled={isSaving} className="px-5 py-2 neon-btn-primary text-xs rounded-xl cursor-pointer disabled:opacity-50">
                   {isSaving ? 'Menyimpan...' : editingId ? 'Update Jaminan' : 'Daftarkan Jaminan'}
                 </button>
               </div>
@@ -953,6 +1014,11 @@ export default function ReclamationGuaranteeView({
               <h4 className="text-xs font-bold uppercase tracking-wider text-neon-cyan border-b border-border-neon pb-2">
                 {editingObligationId ? 'Edit Kewajiban SK' : 'Catat Kewajiban Penempatan Jaminan (SK Resmi)'}
               </h4>
+              {obligationFormError && (
+                <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red">
+                  {obligationFormError}
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div>
                   <label className="block text-[11px] text-text-mid font-bold mb-1 uppercase">Tahun Kewajiban *</label>
@@ -990,8 +1056,8 @@ export default function ReclamationGuaranteeView({
                 <input type="text" value={obNotes} onChange={(e) => setObNotes(e.target.value)} placeholder="Catatan referensi periode / blok..." className="w-full px-3 py-2 text-xs" />
               </div>
               <div className="flex justify-end gap-2 pt-2 border-t border-border-subtle">
-                <button type="button" onClick={() => { setShowObligationForm(false); resetObligationForm(); }} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">Batal</button>
-                <button type="submit" disabled={isSavingObligation} className="px-5 py-2 neon-btn-primary text-xs rounded-xl cursor-pointer">
+                <button type="button" disabled={isSavingObligation} onClick={() => { setShowObligationForm(false); resetObligationForm(); }} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">Batal</button>
+                <button type="submit" disabled={isSavingObligation} className="px-5 py-2 neon-btn-primary text-xs rounded-xl cursor-pointer disabled:opacity-50">
                   {isSavingObligation ? 'Menyimpan...' : editingObligationId ? 'Update Kewajiban' : 'Simpan Kewajiban'}
                 </button>
               </div>
@@ -1060,6 +1126,7 @@ export default function ReclamationGuaranteeView({
                               <button
                                 type="button"
                                 onClick={() => {
+                                  setObligationFormError(null);
                                   setEditingObligationId(obligation.id);
                                   setObYear(obligation.year);
                                   setObCategory(obligation.category);
@@ -1105,11 +1172,12 @@ export default function ReclamationGuaranteeView({
               <h4 className="text-sm font-bold text-text-hi font-heading">Hapus Jaminan {deleteTarget.guaranteeNo}?</h4>
               <p className="text-xs text-text-mid">Dokumen jaminan senilai <strong className="text-text-hi font-mono">{formatIDR(deleteTarget.value)}</strong> akan dihapus.</p>
               <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">Batal</button>
+                <button type="button" disabled={isSaving} onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">Batal</button>
                 <button
                   type="button"
                   disabled={isSaving}
                   onClick={async () => {
+                    if (!canDelete || isSaving) return;
                     try {
                       setIsSaving(true);
                       await onDeleteGuarantee(deleteTarget.id);
@@ -1120,7 +1188,7 @@ export default function ReclamationGuaranteeView({
                       setIsSaving(false);
                     }
                   }}
-                  className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer"
+                  className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer disabled:opacity-50"
                 >
                   {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
                 </button>
@@ -1137,11 +1205,12 @@ export default function ReclamationGuaranteeView({
               <h4 className="text-sm font-bold text-text-hi font-heading">Hapus Kewajiban SK {deleteObligationTarget.decreeNo}?</h4>
               <p className="text-xs text-text-mid">Kewajiban {deleteObligationTarget.category} tahun {deleteObligationTarget.year} akan dihapus.</p>
               <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setDeleteObligationTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">Batal</button>
+                <button type="button" disabled={isSavingObligation} onClick={() => setDeleteObligationTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">Batal</button>
                 <button
                   type="button"
                   disabled={isSavingObligation}
                   onClick={async () => {
+                    if (!canDelete || isSavingObligation) return;
                     try {
                       setIsSavingObligation(true);
                       await guaranteeObligationService.delete(deleteObligationTarget.id);
@@ -1154,7 +1223,7 @@ export default function ReclamationGuaranteeView({
                       setIsSavingObligation(false);
                     }
                   }}
-                  className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer"
+                  className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer disabled:opacity-50"
                 >
                   {isSavingObligation ? 'Menghapus...' : 'Ya, Hapus'}
                 </button>

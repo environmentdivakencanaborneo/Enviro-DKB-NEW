@@ -59,6 +59,9 @@ interface SolidWasteViewProps {
   hasMoreOlder?: boolean;
   isLoadingOlder?: boolean;
   onLoadOlder?: () => void;
+  canEdit?: boolean;
+  canDelete?: boolean;
+  onUnauthorizedAction?: (action: string) => void;
 }
 
 export default function SolidWasteView({
@@ -70,6 +73,9 @@ export default function SolidWasteView({
   hasMoreOlder = true,
   isLoadingOlder = false,
   onLoadOlder,
+  canEdit = true,
+  canDelete = false,
+  onUnauthorizedAction,
 }: SolidWasteViewProps) {
   const [showForm, setShowForm] = useState(false);
   const [formType, setFormType] = useState<'generation' | 'processing'>('generation');
@@ -95,7 +101,29 @@ export default function SolidWasteView({
   const [errorMsg, setErrorMsg] = useState('');
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; message: string } | null>(null);
 
+  const resetFormState = (nextType: 'generation' | 'processing' = 'generation') => {
+    setEditingId(null);
+    setFormType(nextType);
+    setItemDate(todayLocalISO());
+    setItemSource('Kantor Utama');
+    setItemOrganic(0);
+    setItemInorganic(0);
+    setItemResidue(0);
+    setItemComposted(0);
+    setItemRecycled(0);
+    setItemOfficer('');
+    setItemTransporterVehicle('');
+    setItemFinalDestination('');
+    setItemNotes('');
+    setErrorMsg('');
+  };
+
   const startEdit = (item: SolidWasteData) => {
+    if (!canEdit) {
+      onUnauthorizedAction?.('Edit Data Pengolahan Sampah');
+      return;
+    }
+    setErrorMsg('');
     setEditingId(item.id);
     setItemDate(item.date);
     setItemSource(formatWasteSource(item.source));
@@ -226,20 +254,52 @@ export default function SolidWasteView({
 
   const handleFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canEdit) {
+      onUnauthorizedAction?.('Simpan Data Pengolahan Sampah');
+      return;
+    }
+    if (loading) return;
     setErrorMsg('');
-    
-    if (!itemOfficer.trim()) {
-      setErrorMsg('Nama petugas pencatat wajib diisi.');
+
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(itemDate)) {
+      setErrorMsg('Tanggal monitoring wajib diisi dengan format YYYY-MM-DD.');
       return;
     }
 
+    if (itemOfficer.trim().length < 2) {
+      setErrorMsg('Nama petugas pencatat wajib diisi minimal 2 karakter.');
+      return;
+    }
+
+    const organicVal = Number(itemOrganic);
+    const inorganicVal = Number(itemInorganic);
+    const residueVal = Number(itemResidue);
+    const compostedVal = Number(itemComposted);
+    const recycledVal = Number(itemRecycled);
+
     if (formType === 'generation') {
-      if (itemOrganic <= 0 && itemInorganic <= 0 && itemResidue <= 0) {
+      if (!Number.isFinite(organicVal) || !Number.isFinite(inorganicVal) || !Number.isFinite(residueVal)) {
+        setErrorMsg('Nilai berat timbulan sampah harus berupa angka yang valid.');
+        return;
+      }
+      if (organicVal < 0 || inorganicVal < 0 || residueVal < 0) {
+        setErrorMsg('Nilai berat timbulan sampah tidak boleh negatif.');
+        return;
+      }
+      if (organicVal <= 0 && inorganicVal <= 0 && residueVal <= 0) {
         setErrorMsg('Harap masukkan setidaknya satu data timbulan sampah dengan jumlah positif.');
         return;
       }
     } else {
-      if (itemComposted <= 0 && itemRecycled <= 0) {
+      if (!Number.isFinite(compostedVal) || !Number.isFinite(recycledVal)) {
+        setErrorMsg('Nilai berat pengolahan sampah harus berupa angka yang valid.');
+        return;
+      }
+      if (compostedVal < 0 || recycledVal < 0) {
+        setErrorMsg('Nilai berat pengolahan sampah tidak boleh negatif.');
+        return;
+      }
+      if (compostedVal <= 0 && recycledVal <= 0) {
         setErrorMsg('Harap masukkan setidaknya satu data pengolahan sampah dengan jumlah positif.');
         return;
       }
@@ -250,11 +310,11 @@ export default function SolidWasteView({
       const payload = {
         date: itemDate,
         source: itemSource,
-        organicKg: formType === 'generation' ? Number(itemOrganic) : 0,
-        inorganicKg: formType === 'generation' ? Number(itemInorganic) : 0,
-        residueKg: formType === 'generation' ? Number(itemResidue) : 0,
-        compostedKg: formType === 'processing' ? Number(itemComposted) : 0,
-        recycledKg: formType === 'processing' ? Number(itemRecycled) : 0,
+        organicKg: formType === 'generation' ? organicVal : 0,
+        inorganicKg: formType === 'generation' ? inorganicVal : 0,
+        residueKg: formType === 'generation' ? residueVal : 0,
+        compostedKg: formType === 'processing' ? compostedVal : 0,
+        recycledKg: formType === 'processing' ? recycledVal : 0,
         officer: itemOfficer.trim(),
         transporterVehicle: itemTransporterVehicle.trim() || '',
         finalDestination: itemFinalDestination.trim() || '',
@@ -269,17 +329,8 @@ export default function SolidWasteView({
       } else {
         await onAdd(payload);
       }
-      
-      setItemOfficer('');
-      setItemTransporterVehicle('');
-      setItemFinalDestination('');
-      setItemNotes('');
-      // Reset values back to 0 on successful submission
-      setItemOrganic(0);
-      setItemInorganic(0);
-      setItemResidue(0);
-      setItemComposted(0);
-      setItemRecycled(0);
+
+      resetFormState(formType);
       setShowForm(false);
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal menyimpan data.');
@@ -289,6 +340,10 @@ export default function SolidWasteView({
   };
 
   const handleDeleteClick = (id: string) => {
+    if (!canDelete) {
+      onUnauthorizedAction?.('Hapus Data Pengolahan Sampah');
+      return;
+    }
     setDeleteConfirm({
       id,
       message: 'Apakah Anda yakin ingin menghapus data pengolahan sampah ini? Tindakan ini akan dicatat dalam Log Audit.'
@@ -313,13 +368,27 @@ export default function SolidWasteView({
         </div>
         <div className="flex flex-col sm:flex-row gap-3 md:self-center">
           <button
-            onClick={() => { setFormType('generation'); setShowForm(true); }}
+            onClick={() => {
+              if (!canEdit) {
+                onUnauthorizedAction?.('Catat Timbulan Sampah');
+                return;
+              }
+              resetFormState('generation');
+              setShowForm(true);
+            }}
             className="neon-btn-primary flex items-center justify-center gap-2 px-4 py-2.5 rounded-2xl text-xs md:text-sm cursor-pointer"
           >
             <Scale size={16} /> Catat Timbulan Sampah
           </button>
           <button
-            onClick={() => { setFormType('processing'); setShowForm(true); }}
+            onClick={() => {
+              if (!canEdit) {
+                onUnauthorizedAction?.('Catat Pengolahan Sampah');
+                return;
+              }
+              resetFormState('processing');
+              setShowForm(true);
+            }}
             className="flex items-center justify-center gap-2 bg-neon-green/15 hover:bg-neon-green/25 border border-neon-green/35 text-neon-green font-bold px-4 py-2.5 rounded-2xl transition-all cursor-pointer text-xs md:text-sm"
           >
             <Recycle size={16} /> Catat Pengolahan Sampah
@@ -714,6 +783,7 @@ export default function SolidWasteView({
         onClose={() => {
           setShowForm(false);
           setEditingId(null);
+          setErrorMsg('');
         }}
         titleId="solid-waste-form-title"
         maxWidthClass="max-w-lg"
@@ -738,6 +808,7 @@ export default function SolidWasteView({
                 onClick={() => {
                   setShowForm(false);
                   setEditingId(null);
+                  setErrorMsg('');
                 }}
                 className="text-text-mid hover:text-text-hi px-2.5 py-1.5 min-h-9 hover:bg-bg-2 rounded-lg text-xs font-mono transition-colors cursor-pointer"
               >
@@ -973,6 +1044,7 @@ export default function SolidWasteView({
                   onClick={() => {
                     setShowForm(false);
                     setEditingId(null);
+                    setErrorMsg('');
                   }}
                   className="px-4 py-2.5 bg-bg-2 hover:bg-bg-1 border border-border-subtle text-text-mid text-xs rounded-xl font-bold transition-colors cursor-pointer"
                 >

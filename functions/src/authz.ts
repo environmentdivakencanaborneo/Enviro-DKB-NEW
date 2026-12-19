@@ -4,7 +4,7 @@
  */
 
 import { HttpsError } from 'firebase-functions/v2/https';
-import { atLeast, DEFAULT_ROLE, normalizeRole, ROLE_RANK, type Role } from '../../shared/roles';
+import { atLeast, DEFAULT_ROLE, isBreakGlassEmail, normalizeRole, ROLE_RANK, type Role } from '../../shared/roles';
 
 export interface CallerContext {
   uid: string;
@@ -68,15 +68,20 @@ export async function verifyCallerContext(
     );
   }
 
-  // Otoritatif: baca peran dari /roles/{email} (K-03)
-  let roleSnap = await db.doc(`roles/${email}`).get();
-  if (!roleSnap.exists && email.toLowerCase() !== email) {
-    roleSnap = await db.doc(`roles/${email.toLowerCase()}`).get();
+  // Otoritatif: break-glass admin selalu 'Admin', selain itu baca /roles/{email.lower()} terlebih dahulu (K-03)
+  let role: Role = DEFAULT_ROLE;
+  if (isBreakGlassEmail(email)) {
+    role = 'Admin';
+  } else {
+    const normalizedEmail = email.toLowerCase();
+    let roleSnap = await db.doc(`roles/${normalizedEmail}`).get();
+    if (!roleSnap.exists && normalizedEmail !== email) {
+      roleSnap = await db.doc(`roles/${email}`).get();
+    }
+    if (roleSnap.exists) {
+      role = normalizeRole(roleSnap.data()?.level);
+    }
   }
-
-  const role: Role = roleSnap.exists
-    ? normalizeRole(roleSnap.data()?.level)
-    : DEFAULT_ROLE;
 
   if (!atLeast(role, minimumRole)) {
     throw new HttpsError(

@@ -342,6 +342,9 @@ export default function AppRoutes({
               hasMoreOlder={hasMoreOlder.solid_waste}
               isLoadingOlder={isLoadingOlder}
               onLoadOlder={() => loadOlderData('solid_waste')}
+              canEdit={canPerform(profile, 'solid_waste', 'update')}
+              canDelete={canPerform(profile, 'solid_waste', 'delete')}
+              onUnauthorizedAction={showAuthorityWarning}
             />
           </ModuleErrorBoundary>
         </Suspense>
@@ -472,6 +475,8 @@ export default function AppRoutes({
               onDeleteEvent={handlers.handleDeleteEvent}
               canEdit={canPerform(profile, 'documents', 'update')}
               canDelete={canPerform(profile, 'documents', 'delete')}
+              canEditEvents={canPerform(profile, 'compliance_events', 'update')}
+              canDeleteEvents={canPerform(profile, 'compliance_events', 'delete')}
               onUnauthorizedAction={showAuthorityWarning}
             />
           </ModuleErrorBoundary>

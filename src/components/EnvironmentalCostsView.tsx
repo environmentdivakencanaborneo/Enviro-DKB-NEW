@@ -48,6 +48,7 @@ export default function EnvironmentalCostsView({
 
   // EDIT STATE
   const [editingCostId, setEditingCostId] = useState<string | null>(null);
+  const [costFormError, setCostFormError] = useState<string | null>(null);
   const [isCostSubmitting, setIsCostSubmitting] = useState(false);
 
   // Form Fields
@@ -59,6 +60,20 @@ export default function EnvironmentalCostsView({
   const [cNominal, setCNominal] = useState<string>('');
   const [cNotes, setCNotes] = useState<string>('');
   const [cOfficer, setCOfficer] = useState<string>('');
+
+  const resetCostForm = () => {
+    setEditingCostId(null);
+    setCostFormError(null);
+    setFormTab('rencana');
+    setCBudgetCode('');
+    setCYear(2026);
+    setCPeriod('Januari');
+    setCCategory('Pemantauan Kualitas Lingkungan');
+    setCostType('OPEX');
+    setCNominal('');
+    setCNotes('');
+    setCOfficer('');
+  };
 
   const buildBudgetCode = (year: number, type: 'OPEX' | 'CAPEX', category: string) => {
     const progMap: Record<string, string> = {
@@ -105,6 +120,8 @@ export default function EnvironmentalCostsView({
   };
 
   const startEditCost = (item: EnvironmentalCost) => {
+    if (!allowed) return onUnauthorizedAction("Ubah Anggaran Lingkungan");
+    setCostFormError(null);
     setEditingCostId(item.id);
     setCBudgetCode(item.budgetCode || '');
     setCYear(item.year);
@@ -131,21 +148,45 @@ export default function EnvironmentalCostsView({
     e.preventDefault();
     if (isCostSubmitting) return;
     if (!allowed) return onUnauthorizedAction("Simpan Biaya Lingkungan");
-    if (!cOfficer.trim()) {
-      triggerToast("Masukkan nama petugas / PIC pengisi anggaran.", 'warning');
+    setCostFormError(null);
+
+    const failCost = (msg: string) => {
+      setCostFormError(msg);
+      triggerToast(msg, 'warning');
+    };
+
+    const yearNum = Number(cYear);
+    if (!Number.isInteger(yearNum) || yearNum < 2000 || yearNum > 2100) {
+      failCost("Tahun anggaran harus di antara 2000 dan 2100.");
+      return;
+    }
+    if (!cPeriod.trim()) {
+      failCost("Periode pelaporan wajib dipilih.");
+      return;
+    }
+    if (!cCategory.trim() || cCategory.trim().length < 2) {
+      failCost("Kategori anggaran wajib dipilih.");
+      return;
+    }
+    const valueNum = Number(cNominal);
+    if (cNominal.trim() === '' || !Number.isFinite(valueNum) || valueNum < 0) {
+      failCost("Nominal anggaran wajib diisi dengan angka >= 0.");
+      return;
+    }
+    if (!cOfficer.trim() || cOfficer.trim().length < 2) {
+      failCost("Nama petugas / PIC pengisi anggaran minimal 2 karakter.");
       return;
     }
 
-    const valueNum = Number(cNominal) || 0;
     const existingTarget = editingCostId
       ? costs.find(x => x.id === editingCostId)
-      : costs.find(x => x.year === Number(cYear) && x.period === cPeriod && x.category === cCategory);
+      : costs.find(x => x.year === yearNum && x.period === cPeriod && x.category === cCategory);
 
-    const resolvedBudgetCode = cBudgetCode.trim() || existingTarget?.budgetCode || buildBudgetCode(Number(cYear), costType, cCategory);
+    const resolvedBudgetCode = cBudgetCode.trim() || existingTarget?.budgetCode || buildBudgetCode(yearNum, costType, cCategory);
 
     const payload: Omit<EnvironmentalCost, 'id'> = formTab === 'rencana' ? {
       budgetCode: resolvedBudgetCode,
-      year: Number(cYear),
+      year: yearNum,
       period: cPeriod,
       category: cCategory,
       plannedOpex: costType === 'OPEX' ? valueNum : (existingTarget?.plannedOpex || 0),
@@ -156,7 +197,7 @@ export default function EnvironmentalCostsView({
       officer: cOfficer.trim()
     } : {
       budgetCode: resolvedBudgetCode,
-      year: Number(cYear),
+      year: yearNum,
       period: cPeriod,
       category: cCategory,
       plannedOpex: existingTarget?.plannedOpex || 0,
@@ -173,7 +214,6 @@ export default function EnvironmentalCostsView({
         if (onUpdateCost) {
           await onUpdateCost(editingCostId, payload);
         }
-        setEditingCostId(null);
       } else if (existingTarget && onUpdateCost) {
         // Gabungkan ke record anggaran yang sama (tahun + periode + kategori) agar rencana & realisasi selaras
         await onUpdateCost(existingTarget.id, payload);
@@ -181,14 +221,10 @@ export default function EnvironmentalCostsView({
         await onAddCost(payload);
       }
 
-      // Reset Form fields hanya saat berhasil
-      setCBudgetCode('');
-      setCNominal('');
-      setCNotes('');
-      setCOfficer('');
+      resetCostForm();
       setShowCostForm(false);
-    } catch {
-      // Error toast ditampilkan oleh handleGlobalError; biarkan form terbuka.
+    } catch (err) {
+      setCostFormError(err instanceof Error ? err.message : 'Gagal menyimpan data biaya lingkungan.');
     } finally {
       setIsCostSubmitting(false);
     }
@@ -244,8 +280,14 @@ export default function EnvironmentalCostsView({
         <button 
           id="btn-add-environmental-cost"
           onClick={() => {
-            if (!showCostForm && !allowed) return onUnauthorizedAction("Entri Anggaran & Realisasi");
-            setShowCostForm(!showCostForm);
+            if (!showCostForm) {
+              if (!allowed) return onUnauthorizedAction("Entri Anggaran & Realisasi");
+              resetCostForm();
+              setShowCostForm(true);
+            } else {
+              setShowCostForm(false);
+              resetCostForm();
+            }
           }}
           className="flex items-center justify-center gap-1.5 px-4.5 py-2.5 rounded-xl neon-btn-primary text-xs transition-all cursor-pointer shrink-0"
         >
@@ -305,6 +347,11 @@ export default function EnvironmentalCostsView({
           </div>
 
           <form onSubmit={handleCostSubmit} className="space-y-4">
+            {costFormError && (
+              <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
+                {costFormError}
+              </div>
+            )}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
               {/* Year field */}
               <div className="space-y-1.5">
@@ -431,7 +478,7 @@ export default function EnvironmentalCostsView({
             <div className="pt-3 border-t border-border-neon flex justify-end gap-3">
               <button
                 type="button" 
-                onClick={() => setShowCostForm(false)}
+                onClick={() => { setShowCostForm(false); resetCostForm(); }}
                 className="px-4 py-2 border border-border-subtle bg-bg-1 hover:bg-bg-2 rounded-xl text-xs text-text-mid hover:text-text-hi font-semibold cursor-pointer"
               >
                 Batal

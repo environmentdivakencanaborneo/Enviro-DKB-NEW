@@ -13,6 +13,7 @@ import { biodiversityService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { formatConservationStatus, isProtectedConservationStatus } from '../data/regulations';
 import { todayLocalISO } from '../utils/dateUtils';
+import { isValidCalendarDate } from '../utils/validation';
 import { handleGlobalError } from '../utils/errorHandler';
 import {
   NEON_CHART,
@@ -63,6 +64,7 @@ export default function BiodiversityView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<BiodiversityData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [date, setDate] = useState(todayLocalISO());
@@ -120,8 +122,36 @@ export default function BiodiversityView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Observasi Kehati');
-    setIsSaving(true);
+    if (isSaving) return;
     setErrorMsg(null);
+
+    if (!isValidCalendarDate(date)) {
+      setErrorMsg('Tanggal observasi tidak valid.');
+      return;
+    }
+    if (zone.trim().length < 2) {
+      setErrorMsg('Zona pengamatan wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (speciesName.trim().length < 2) {
+      setErrorMsg('Nama spesies lokal wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (observationMethod.trim().length < 2) {
+      setErrorMsg('Metode pengamatan wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (officer.trim().length < 2) {
+      setErrorMsg('Nama pengamat / biologist wajib diisi minimal 2 karakter.');
+      return;
+    }
+    const countNum = Number(count);
+    if (!Number.isInteger(countNum) || countNum < 0) {
+      setErrorMsg('Jumlah individu harus berupa bilangan bulat >= 0.');
+      return;
+    }
+
+    setIsSaving(true);
     try {
       const payload: Omit<BiodiversityData, 'id'> = {
         date,
@@ -130,7 +160,7 @@ export default function BiodiversityView({
         speciesName: speciesName.trim(),
         scientificName: scientificName.trim(),
         conservationStatus,
-        count: Number(count),
+        count: countNum,
         observationMethod: observationMethod.trim(),
         condition,
         officer: officer.trim(),
@@ -482,7 +512,7 @@ export default function BiodiversityView({
                   <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full px-3 py-2 text-xs" />
                 </div>
                 <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
-                  <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer">Batal</button>
+                  <button type="button" disabled={isSaving} onClick={() => setShowModal(false)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer disabled:opacity-50">Batal</button>
                   <button type="submit" disabled={isSaving} className="px-5 py-2 rounded-xl neon-btn-primary text-xs cursor-pointer disabled:opacity-50">
                     {isSaving ? 'Menyimpan...' : 'Simpan Observasi'}
                   </button>
@@ -500,8 +530,27 @@ export default function BiodiversityView({
               <h3 className="text-sm font-bold font-heading text-text-hi">Hapus Catatan Kehati?</h3>
               <p className="text-xs text-text-mid">Hapus data spesies <strong className="text-text-hi">{deleteTarget.speciesName}</strong> di {deleteTarget.zone}?</p>
               <div className="flex justify-end gap-2">
-                <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer">Batal</button>
-                <button onClick={async () => { try { await biodiversityService.delete(deleteTarget.id); setDeleteTarget(null); } catch (err) { handleGlobalError(err, 'Hapus Catatan Kehati'); setDeleteTarget(null); } }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
+                <button type="button" disabled={isDeleting} onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer disabled:opacity-50">Batal</button>
+                <button
+                  type="button"
+                  disabled={isDeleting}
+                  onClick={async () => {
+                    if (!canDelete || isDeleting) return;
+                    setIsDeleting(true);
+                    try {
+                      await biodiversityService.delete(deleteTarget.id);
+                      setDeleteTarget(null);
+                    } catch (err) {
+                      handleGlobalError(err, 'Hapus Catatan Kehati');
+                      setDeleteTarget(null);
+                    } finally {
+                      setIsDeleting(false);
+                    }
+                  }}
+                  className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer disabled:opacity-50"
+                >
+                  {isDeleting ? 'Menghapus...' : 'Hapus'}
+                </button>
               </div>
             </div>
           </div>

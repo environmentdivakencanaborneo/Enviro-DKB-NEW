@@ -21,6 +21,7 @@ import { wqLocationService } from '../../services/wqLocationService';
 import { evidenceService } from '../../services/evidenceService';
 import { signatureService } from '../../services/signatureService';
 import { waterQualityService } from '../../services/dbService';
+import { auth } from '../../utils/firebaseAuth';
 import { exportMonthlyWastewaterRecapToXLSX } from '../../services/exportService';
 import { 
   selectDailyRecord, 
@@ -415,26 +416,32 @@ export default function EvidenceHub({
 
   // Submit Signature Flow (Daily & Monthly)
   const handleSubmitSignature = async (signatureDataUrl: string) => {
-    setIsSubmitting(true);
     setErrorMessage(null);
+    const activeUid = auth.currentUser?.uid || user?.uid || '';
+    const activeEmail = auth.currentUser?.email || user?.email || '';
+    if (!activeUid || !activeEmail) {
+      setErrorMessage('Sesi akun tidak lengkap atau belum terautentikasi. Silakan muat ulang halaman dan login kembali.');
+      return;
+    }
 
-    const userName = user?.fullName || user?.name || user?.email?.split('@')[0] || 'Petugas Lingkungan';
+    setIsSubmitting(true);
+
+    const userName = user?.fullName || user?.name || activeEmail.split('@')[0] || 'Petugas Lingkungan';
     const userRoleStr = userRole;
-    const userEmail = user?.email || 'operator@divakencana.com';
     const timestampStr = `${todayLocalISO()} ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WITA`;
 
     const sigObj: EvidenceSignature = {
-      uid: user?.uid || 'anon',
+      uid: activeUid,
       signatureDataUrl,
       name: userName,
       position: userRoleStr,
-      email: userEmail,
+      email: activeEmail,
       signedAt: timestampStr,
     };
 
     try {
-      if (user?.uid && signatureDataUrl && signatureDataUrl !== savedUserSig) {
-        await signatureService.saveUserSignature(user.uid, signatureDataUrl);
+      if (signatureDataUrl && signatureDataUrl !== savedUserSig) {
+        await signatureService.saveUserSignature(activeUid, signatureDataUrl);
         setSavedUserSig(signatureDataUrl);
       }
       // 1. Daily signatures
@@ -1216,7 +1223,8 @@ export default function EvidenceHub({
                 <button
                   type="button"
                   onClick={() => {
-                    if (monthlyReport.signatures.prepared?.email === user?.email) {
+                    const currentEmail = (auth.currentUser?.email || user?.email || '').trim().toLowerCase();
+                    if ((monthlyReport.signatures.prepared?.email || '').trim().toLowerCase() === currentEmail) {
                       setErrorMessage('Pemeriksa tidak boleh orang yang sama dengan penyiap dokumen.');
                       return;
                     }
@@ -1234,9 +1242,10 @@ export default function EvidenceHub({
                 <button
                   type="button"
                   onClick={() => {
+                    const currentEmail = (auth.currentUser?.email || user?.email || '').trim().toLowerCase();
                     if (
-                      monthlyReport.signatures.prepared?.email === user?.email ||
-                      monthlyReport.signatures.reviewed?.email === user?.email
+                      (monthlyReport.signatures.prepared?.email || '').trim().toLowerCase() === currentEmail ||
+                      (monthlyReport.signatures.reviewed?.email || '').trim().toLowerCase() === currentEmail
                     ) {
                       setErrorMessage('Penyetuju dokumen tidak boleh orang yang sama dengan penyiap atau pemeriksa dokumen.');
                       return;
@@ -1374,7 +1383,8 @@ export default function EvidenceHub({
                   <button
                     type="button"
                     onClick={() => {
-                      if (activeDayItem.report?.signatures.prepared?.email === user?.email) {
+                      const currentEmail = (auth.currentUser?.email || user?.email || '').trim().toLowerCase();
+                      if ((activeDayItem.report?.signatures.prepared?.email || '').trim().toLowerCase() === currentEmail) {
                         setErrorMessage('Pemeriksa tidak boleh orang yang sama dengan penyiap dokumen.');
                         return;
                       }
@@ -1424,6 +1434,19 @@ export default function EvidenceHub({
                 </button>
               </div>
             </div>
+
+            {/* Error message inside daily preview modal */}
+            {errorMessage && (
+              <div className="bg-neon-red/15 border-b border-neon-red/35 px-6 py-2.5 text-xs text-neon-red font-medium flex items-center justify-between gap-2 no-print">
+                <div className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" />
+                  <span>{errorMessage}</span>
+                </div>
+                <button type="button" onClick={() => setErrorMessage(null)} className="text-neon-red/80 hover:text-neon-red cursor-pointer">
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
 
             {/* Warning: Photo not attached */}
             {!activeDayItem.record?.hasPhoto && (!activeDayItem.report || activeDayItem.report.status === 'Draft') && (
@@ -1661,6 +1684,13 @@ export default function EvidenceHub({
               </button>
             </div>
 
+            {errorMessage && (
+              <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
             {/* If TIDAK MEMENUHI and preparing daily, require Follow-up Action */}
             {signingType === 'prepare' && activeEvalResult?.overall === 'TIDAK MEMENUHI' && (
               <div className="space-y-1.5 p-3 bg-neon-red/10 rounded-xl border border-neon-red/35">
@@ -1779,6 +1809,13 @@ export default function EvidenceHub({
               Dokumen yang dibatalkan tidak akan dihapus dari audit trail, melainkan diberi watermark permanen &ldquo;DIBATALKAN&rdquo; sesuai standar kepatuhan ISO 14001.
             </p>
 
+            {errorMessage && (
+              <div className="p-2.5 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
+
             <div className="space-y-1">
               <label className="block text-xs font-bold text-text-hi">
                 Alasan Pembatalan (Wajib, min. 10 karakter):
@@ -1830,6 +1867,13 @@ export default function EvidenceHub({
             <p className="text-xs text-text-mid leading-relaxed">
               Dokumen rekap bulanan yang dibatalkan akan ditandai dengan watermark &ldquo;DIBATALKAN&rdquo; pada audit trail ISO 14001 dan status verifikasi publik.
             </p>
+
+            {errorMessage && (
+              <div className="p-2.5 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{errorMessage}</span>
+              </div>
+            )}
 
             <div className="space-y-1">
               <label className="block text-xs font-bold text-text-hi">

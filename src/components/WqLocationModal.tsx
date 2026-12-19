@@ -55,6 +55,7 @@ export default function WqLocationModal({
   };
 
   const handleSaveEdit = async (id: string) => {
+    if (!canManage || isSubmitting) return;
     setErrorMsg(null);
     const cleanCode = editCode.trim().toUpperCase();
     const cleanName = editName.trim();
@@ -100,17 +101,23 @@ export default function WqLocationModal({
   };
 
   const handleToggleActive = async (loc: WqLocation) => {
+    if (!canManage || isSubmitting) return;
+    setErrorMsg(null);
     try {
+      setIsSubmitting(true);
       await wqLocationService.update(loc.id, {
         isActive: !loc.isActive,
       });
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal mengubah status keaktifan.');
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage || isSubmitting) return;
     setErrorMsg(null);
 
     const cleanCode = code.trim().toUpperCase();
@@ -488,8 +495,9 @@ export default function WqLocationModal({
                               </button>
                               <button
                                 type="button"
+                                disabled={isSubmitting}
                                 onClick={() => handleToggleActive(loc)}
-                                className={`p-2 min-w-9 min-h-9 flex items-center justify-center rounded-lg transition-colors cursor-pointer ${
+                                className={`p-2 min-w-9 min-h-9 flex items-center justify-center rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
                                   loc.isActive
                                     ? 'text-neon-red hover:bg-neon-red/15'
                                     : 'text-neon-green hover:bg-neon-green/15'

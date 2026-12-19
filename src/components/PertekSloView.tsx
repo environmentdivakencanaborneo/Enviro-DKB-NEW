@@ -10,6 +10,7 @@ import { pertekSloService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { daysUntilLocal, todayLocalISO } from '../utils/dateUtils';
 import { triggerToast } from '../utils/errorHandler';
+import { isValidCalendarDate } from '../utils/validation';
 import {
   FileBadge2,
   Plus,
@@ -54,6 +55,7 @@ export default function PertekSloView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<PertekSloData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
 
   const [docKind, setDocKind] = useState<'Pertek' | 'SLO'>('Pertek');
   const [category, setCategory] = useState<PertekSloCategory>('Pembuangan Air Limbah');
@@ -84,6 +86,7 @@ export default function PertekSloView({
     setDocumentUrl('');
     setPic('');
     setNotes('');
+    setFormError(null);
   };
 
   const openCreate = () => {
@@ -108,12 +111,49 @@ export default function PertekSloView({
     setDocumentUrl(item.documentUrl || '');
     setPic(item.pic);
     setNotes(item.notes || '');
+    setFormError(null);
     setShowModal(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Register Pertek & SLO');
+    if (isSaving) return;
+    setFormError(null);
+
+    if (permitNumber.trim().length < 2 || issuingAuthority.trim().length < 2) {
+      setFormError('Nomor Pertek/SLO dan instansi penerbit wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (title.trim().length < 3 || compliancePoint.trim().length < 2 || reportingObligation.trim().length < 2) {
+      setFormError('Judul/perihal minimal 3 karakter; titik penaatan & kewajiban pelaporan minimal 2 karakter.');
+      return;
+    }
+    if (pic.trim().length < 2) {
+      setFormError('Nama PIC penanggung jawab wajib diisi minimal 2 karakter.');
+      return;
+    }
+    if (!isValidCalendarDate(issuedDate)) {
+      setFormError('Tanggal terbit tidak valid.');
+      return;
+    }
+    const cleanExpiry = expiryDate.trim() || 'N/A';
+    if (cleanExpiry.toUpperCase() !== 'N/A') {
+      if (!isValidCalendarDate(cleanExpiry)) {
+        setFormError('Masa berlaku harus berformat tanggal kalender YYYY-MM-DD atau "N/A".');
+        return;
+      }
+      if (cleanExpiry < issuedDate) {
+        setFormError('Masa berlaku tidak boleh lebih awal dari tanggal terbit.');
+        return;
+      }
+    }
+    const cleanDocUrl = documentUrl.trim();
+    if (cleanDocUrl && !/^https?:\/\//i.test(cleanDocUrl)) {
+      setFormError('Tautan dokumen harus diawali http:// atau https://.');
+      return;
+    }
+
     try {
       setIsSaving(true);
       const payload: Omit<PertekSloData, 'id'> = {
@@ -123,11 +163,11 @@ export default function PertekSloView({
         title: title.trim(),
         issuingAuthority: issuingAuthority.trim(),
         issuedDate,
-        expiryDate: expiryDate.trim() || 'N/A',
+        expiryDate: cleanExpiry.toUpperCase() === 'N/A' ? 'N/A' : cleanExpiry,
         compliancePoint: compliancePoint.trim(),
         reportingObligation: reportingObligation.trim(),
         status,
-        documentUrl: documentUrl.trim() || undefined,
+        documentUrl: cleanDocUrl || undefined,
         pic: pic.trim(),
         notes: notes.trim() || undefined,
       };
@@ -141,7 +181,9 @@ export default function PertekSloView({
       setShowModal(false);
       resetForm();
     } catch (err: any) {
-      triggerToast(err?.message || 'Gagal menyimpan register Pertek/SLO.', 'error');
+      const msg = err?.message || 'Gagal menyimpan register Pertek/SLO.';
+      setFormError(msg);
+      triggerToast(msg, 'error');
     } finally {
       setIsSaving(false);
     }
@@ -150,6 +192,7 @@ export default function PertekSloView({
   const handleDelete = async () => {
     if (!deleteTarget) return;
     if (!canDelete) return onUnauthorizedAction('Hapus Register Pertek & SLO');
+    if (isSaving) return;
     try {
       setIsSaving(true);
       await pertekSloService.delete(deleteTarget.id);
@@ -435,6 +478,11 @@ export default function PertekSloView({
                 </button>
               </div>
               <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
+                {formError && (
+                  <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
+                    {formError}
+                  </div>
+                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[11px] font-bold text-text-low uppercase mb-1">Jenis Dokumen *</label>
@@ -523,8 +571,8 @@ export default function PertekSloView({
                 Dokumen <strong className="text-text-hi">{deleteTarget.permitNumber}</strong> ({deleteTarget.title}) akan dihapus dari register Pertek &amp; SLO dan tercatat di Audit Trail.
               </p>
               <div className="flex justify-end gap-2">
-                <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">Batal</button>
-                <button type="button" disabled={isSaving} onClick={handleDelete} className="px-4 py-2 neon-btn-danger font-bold text-xs rounded-xl cursor-pointer">
+                <button type="button" disabled={isSaving} onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">Batal</button>
+                <button type="button" disabled={isSaving} onClick={handleDelete} className="px-4 py-2 neon-btn-danger font-bold text-xs rounded-xl cursor-pointer disabled:opacity-50">
                   {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
                 </button>
               </div>

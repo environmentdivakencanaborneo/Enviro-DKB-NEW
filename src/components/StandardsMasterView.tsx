@@ -20,8 +20,10 @@ import {
   internalThresholdsService,
   waterReEvaluationService,
 } from '../services/dbService';
+import ModalPortal from './ModalPortal';
 import { triggerToast } from '../utils/errorHandler';
 import { todayLocalISO } from '../utils/dateUtils';
+import { isValidCalendarDate } from '../utils/validation';
 import {
   buildReEvaluationPreview,
   formatStandardLimitDisplay,
@@ -66,6 +68,9 @@ export default function StandardsMasterView({
   const [showForm, setShowForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [thresholdError, setThresholdError] = useState<string | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<EnvironmentalStandard | null>(null);
 
   const [media, setMedia] = useState<StandardMedia>('air_limbah');
   const [parameterKey, setParameterKey] = useState('tss');
@@ -177,6 +182,7 @@ export default function StandardsMasterView({
   };
 
   const handleApplyBatchReEvaluation = async () => {
+    if (!canManage || isApplyingReEval) return;
     const chosenItems = reEvalPreviewAll.filter((r) => selectedReEvalSet.has(r.id));
     if (chosenItems.length === 0) {
       triggerToast('Pilih minimal 1 sampel untuk dievaluasi ulang.', 'warning');
@@ -247,9 +253,11 @@ export default function StandardsMasterView({
     setIsActive(true);
     setVerificationStatus('Perlu verifikasi');
     setNotes('');
+    setFormError(null);
   };
 
   const startEdit = (std: EnvironmentalStandard) => {
+    setFormError(null);
     setEditingId(std.id);
     setMedia(std.media);
     setParameterKey(std.parameterKey);
@@ -276,6 +284,7 @@ export default function StandardsMasterView({
   };
 
   const handleSeedDefaults = async () => {
+    if (!canManage || isSaving) return;
     try {
       setIsSaving(true);
       const res = await standardsService.seedDefaults();
@@ -288,6 +297,7 @@ export default function StandardsMasterView({
   };
 
   const handleQuickVerify = async (std: EnvironmentalStandard) => {
+    if (!canManage || isSaving) return;
     if (isSeedPreviewOnly) {
       triggerToast('Klik "Muat Baku Mutu Default" terlebih dahulu untuk menyimpan master ke Firestore.', 'warning');
       return;
@@ -309,25 +319,74 @@ export default function StandardsMasterView({
 
   const handleSaveStandard = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage || isSaving) return;
+    setFormError(null);
+    const failStd = (msg: string) => {
+      setFormError(msg);
+      triggerToast(msg, 'error');
+    };
+
+    const trimmedKey = parameterKey.trim();
+    const trimmedLabel = (parameterLabel.trim() || trimmedKey).trim();
+    const trimmedUnit = unit.trim() || '-';
+    const trimmedBasis = basisRegulasi.trim();
+
+    if (trimmedKey.length < 1) {
+      failStd('Key parameter wajib diisi.');
+      return;
+    }
+    if (trimmedLabel.length < 1) {
+      failStd('Label parameter wajib diisi.');
+      return;
+    }
+    if (trimmedBasis.length < 3) {
+      failStd('Basis regulasi / SK Pertek wajib diisi minimal 3 karakter.');
+      return;
+    }
+
     const minVal = minLimitStr.trim() === '' ? null : parseStrictNumber(minLimitStr);
     const maxVal = maxLimitStr.trim() === '' ? null : parseStrictNumber(maxLimitStr);
     if (minLimitStr.trim() !== '' && minVal === null) {
-      triggerToast('Batas minimum harus berupa angka valid atau dikosongkan.', 'error');
+      failStd('Batas minimum harus berupa angka valid atau dikosongkan.');
       return;
     }
     if (maxLimitStr.trim() !== '' && maxVal === null) {
-      triggerToast('Batas maksimum harus berupa angka valid atau dikosongkan.', 'error');
+      failStd('Batas maksimum harus berupa angka valid atau dikosongkan.');
+      return;
+    }
+    if (minVal !== null && maxVal !== null && minVal > maxVal) {
+      failStd('Batas minimum tidak boleh lebih besar dari batas maksimum.');
+      return;
+    }
+    if (!isValidCalendarDate(effectiveFrom)) {
+      failStd('Tanggal berlaku mulai tidak valid.');
+      return;
+    }
+    if (effectiveTo.trim() && !isValidCalendarDate(effectiveTo.trim())) {
+      failStd('Tanggal berlaku sampai tidak valid.');
+      return;
+    }
+    if (effectiveTo.trim() && effectiveTo.trim() < effectiveFrom) {
+      failStd('Tanggal berlaku sampai tidak boleh lebih awal dari tanggal berlaku mulai.');
+      return;
+    }
+    if (decreeDate.trim() && !isValidCalendarDate(decreeDate.trim())) {
+      failStd('Tanggal penetapan SK tidak valid.');
+      return;
+    }
+    if (sourceUrl.trim() && !/^https?:\/\/.+/i.test(sourceUrl.trim())) {
+      failStd('URL sumber resmi harus diawali http:// atau https://.');
       return;
     }
 
     const payload: Omit<EnvironmentalStandard, 'id'> = {
       media,
-      parameterKey: parameterKey.trim(),
-      parameterLabel: parameterLabel.trim() || parameterKey.trim(),
-      unit: unit.trim() || '-',
+      parameterKey: trimmedKey,
+      parameterLabel: trimmedLabel,
+      unit: trimmedUnit,
       minLimit: minVal,
       maxLimit: maxVal,
-      basisRegulasi: basisRegulasi.trim(),
+      basisRegulasi: trimmedBasis,
       approvalDocNo: approvalDocNo.trim() || undefined,
       decreeDate: decreeDate.trim() || undefined,
       effectiveFrom,
@@ -355,20 +414,23 @@ export default function StandardsMasterView({
       resetForm();
       setShowForm(false);
     } catch (err: any) {
-      triggerToast(err.message || 'Gagal menyimpan baku mutu.', 'error');
+      const msg = err?.message || 'Gagal menyimpan baku mutu.';
+      setFormError(msg);
+      triggerToast(msg, 'error');
     } finally {
       setIsSaving(false);
     }
   };
 
-  const handleDeleteStandard = async (std: EnvironmentalStandard) => {
-    if (isSeedPreviewOnly) return;
+  const confirmDeleteStandard = async () => {
+    if (!deleteTarget || !canDelete || isSeedPreviewOnly || isSaving) return;
     try {
       setIsSaving(true);
-      await standardsService.delete(std.id);
-      triggerToast(`Baku mutu ${std.parameterLabel} dihapus.`, 'success');
+      await standardsService.delete(deleteTarget.id);
+      triggerToast(`Baku mutu ${deleteTarget.parameterLabel} dihapus.`, 'success');
+      setDeleteTarget(null);
     } catch (err: any) {
-      triggerToast(err.message || 'Gagal menghapus baku mutu.', 'error');
+      triggerToast(err?.message || 'Gagal menghapus baku mutu.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -376,16 +438,41 @@ export default function StandardsMasterView({
 
   const handleSaveThresholds = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canManage || isSaving) return;
+    setThresholdError(null);
+    const wr = Number(warningRatio);
+    const pm = Number(phMargin);
+    const sw = Number(solidWasteTargetPct);
+    if (!Number.isFinite(wr) || wr < 0.5 || wr > 0.99) {
+      const msg = 'Rasio Peringatan Dini harus berupa angka antara 0.50 hingga 0.99.';
+      setThresholdError(msg);
+      triggerToast(msg, 'error');
+      return;
+    }
+    if (!Number.isFinite(pm) || pm < 0.05 || pm > 2.0) {
+      const msg = 'Margin Peringatan pH harus berupa angka antara 0.05 hingga 2.00.';
+      setThresholdError(msg);
+      triggerToast(msg, 'error');
+      return;
+    }
+    if (!Number.isFinite(sw) || sw < 1 || sw > 100) {
+      const msg = 'Target Pengolahan Sampah Internal harus antara 1% hingga 100%.';
+      setThresholdError(msg);
+      triggerToast(msg, 'error');
+      return;
+    }
     try {
       setIsSaving(true);
       await internalThresholdsService.save({
-        warningRatio: Number(warningRatio),
-        phMargin: Number(phMargin),
-        solidWasteTargetPct: Number(solidWasteTargetPct),
+        warningRatio: wr,
+        phMargin: pm,
+        solidWasteTargetPct: sw,
       });
       triggerToast('Konfigurasi ambang internal berhasil disimpan.', 'success');
     } catch (err: any) {
-      triggerToast(err.message || 'Gagal menyimpan ambang internal.', 'error');
+      const msg = err?.message || 'Gagal menyimpan ambang internal.';
+      setThresholdError(msg);
+      triggerToast(msg, 'error');
     } finally {
       setIsSaving(false);
     }
@@ -548,6 +635,11 @@ export default function StandardsMasterView({
               <h4 className="text-xs font-bold text-neon-cyan border-b border-border-neon pb-1.5 font-heading">
                 {editingId ? `Edit Baku Mutu (${editingId})` : 'Tambah Parameter Baku Mutu Baru'}
               </h4>
+              {formError && (
+                <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red">
+                  {formError}
+                </div>
+              )}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label className="block text-[10px] font-bold text-text-mid uppercase mb-1 font-mono">Media *</label>
@@ -664,8 +756,8 @@ export default function StandardsMasterView({
                 )}
               </div>
               <div className="flex justify-end gap-2 pt-2">
-                <button type="button" onClick={() => { resetForm(); setShowForm(false); }} className="px-3 py-1.5 text-xs text-text-mid hover:text-text-hi cursor-pointer">Batal</button>
-                <button type="submit" disabled={isSaving} className="px-4 py-1.5 neon-btn-primary text-xs rounded-lg cursor-pointer">
+                <button type="button" disabled={isSaving} onClick={() => { resetForm(); setShowForm(false); }} className="px-3 py-1.5 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">Batal</button>
+                <button type="submit" disabled={isSaving} className="px-4 py-1.5 neon-btn-primary text-xs rounded-lg cursor-pointer disabled:opacity-50">
                   {isSaving ? 'Menyimpan...' : 'Simpan Baku Mutu'}
                 </button>
               </div>
@@ -747,7 +839,7 @@ export default function StandardsMasterView({
                                 <Pencil className="w-3.5 h-3.5" />
                               </button>
                               {canDelete && !isSeedPreviewOnly && (
-                                <button type="button" onClick={() => handleDeleteStandard(std)} className="p-1.5 text-neon-red hover:bg-neon-red/15 rounded-lg cursor-pointer" title="Hapus">
+                                <button type="button" onClick={() => setDeleteTarget(std)} className="p-1.5 text-neon-red hover:bg-neon-red/15 rounded-lg cursor-pointer" title="Hapus">
                                   <Trash2 className="w-3.5 h-3.5" />
                                 </button>
                               )}
@@ -787,6 +879,11 @@ export default function StandardsMasterView({
           <div className="p-4 rounded-xl bg-bg-0/70 border border-border-subtle text-xs text-text-mid">
             Nilai di bawah ini adalah <strong className="text-text-hi">ambang peringatan internal perusahaan</strong> (bukan batas regulasi pemerintah) yang disimpan di <code className="font-mono font-bold text-neon-cyan">app_meta/env_thresholds</code>.
           </div>
+          {thresholdError && (
+            <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red">
+              {thresholdError}
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
               <label className="block text-[11px] font-bold text-text-mid uppercase mb-1 font-mono">Rasio Peringatan Dini (0.50 – 0.99)</label>
@@ -1025,6 +1122,27 @@ export default function StandardsMasterView({
             </div>
           </div>
         </div>
+      )}
+
+      {deleteTarget && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+            <div className="glass-panel rounded-2xl p-6 max-w-md w-full space-y-4">
+              <h4 className="text-sm font-bold text-text-hi font-heading">Hapus Parameter Baku Mutu?</h4>
+              <p className="text-xs text-text-mid">
+                Parameter <strong className="text-text-hi">{deleteTarget.parameterLabel}</strong> (<span className="font-mono">{deleteTarget.id}</span>) akan dihapus permanen.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button type="button" disabled={isSaving} onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">
+                  Batal
+                </button>
+                <button type="button" disabled={isSaving} onClick={confirmDeleteStandard} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50">
+                  {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
       )}
     </div>
   );

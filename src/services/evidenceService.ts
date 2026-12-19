@@ -272,7 +272,7 @@ export const evidenceService = {
     }
 
     const report = snap.data() as EvidenceReport;
-    if (report.signatures.prepared?.email === reviewedSignature.email) {
+    if ((report.signatures.prepared?.email || '').trim().toLowerCase() === (reviewedSignature.email || '').trim().toLowerCase()) {
       throw new Error('Pemeriksa tidak boleh orang yang sama dengan penyiap dokumen.');
     }
 
@@ -446,10 +446,11 @@ export const evidenceService = {
     }
 
     const report = snap.data() as EvidenceReport;
-    if (report.signatures.prepared?.email === approvedSignature.email) {
+    const approverEmailLower = (approvedSignature.email || '').trim().toLowerCase();
+    if ((report.signatures.prepared?.email || '').trim().toLowerCase() === approverEmailLower) {
       throw new Error('Penyetuju tidak boleh orang yang sama dengan penyiap dokumen.');
     }
-    if (report.signatures.reviewed?.email === approvedSignature.email) {
+    if ((report.signatures.reviewed?.email || '').trim().toLowerCase() === approverEmailLower) {
       throw new Error('Penyetuju tidak boleh orang yang sama dengan pemeriksa dokumen.');
     }
 
