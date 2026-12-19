@@ -65,12 +65,49 @@ service cloud.firestore {
       let uid = request.auth.uid;
       let hasEmail = request.auth.token != null && 'email' in request.auth.token && request.auth.token.email != null;
       let email = hasEmail ? request.auth.token.email : '';
+      let rawRoleLevel = (hasEmail && email != '' && exists(/databases/$(database)/documents/roles/$(email)))
+        ? get(/databases/$(database)/documents/roles/$(email)).data.get('level', null)
+        : null;
 
-      return (hasEmail && exists(/databases/$(database)/documents/roles/$(email)))
-        ? get(/databases/$(database)/documents/roles/$(email)).data.level
-        : (exists(/databases/$(database)/documents/users/$(uid))
-          ? get(/databases/$(database)/documents/users/$(uid)).data.role
-          : 'Viewer');
+      return canonicalRole(
+        (rawRoleLevel is string && rawRoleLevel.trim().size() > 0)
+          ? rawRoleLevel
+          : (exists(/databases/$(database)/documents/users/$(uid))
+            ? get(/databases/$(database)/documents/users/$(uid)).data.get('role', 'Viewer')
+            : 'Viewer')
+      );
+    }
+
+    // Helper: Pemetaan kanonik peran agar identik dengan normalizeRole() pada klien
+    function canonicalRole(raw) {
+      let trimmed = raw is string ? raw.trim().lower() : '';
+      return {
+        'admin': 'Admin',
+        'super admin': 'Admin',
+        'environment manager': 'Environment Manager',
+        'env manager': 'Environment Manager',
+        'manager': 'Environment Manager',
+        'environment superintendent': 'Environment Superintendent',
+        'superintendent': 'Environment Superintendent',
+        'foreman': 'Foreman',
+        'supervisor': 'Foreman',
+        'operator': 'Operator',
+        'auditor': 'Auditor'
+      }.get(trimmed, 'Viewer');
+    }
+
+    // Helper: Peringkat numerik peran (selaras dengan ROLE_RANK di src/utils/roles.ts)
+    function roleRank() {
+      let role = getUserRole();
+      return {
+        'Viewer': 0,
+        'Auditor': 1,
+        'Operator': 2,
+        'Foreman': 2.5,
+        'Environment Superintendent': 3,
+        'Environment Manager': 4,
+        'Admin': 5
+      }.get(role, 0);
     }
 
     // Helper: [SR-07] Akses darurat (Break-Glass) untuk pemulihan kegagalan sistem.
@@ -82,47 +119,35 @@ service cloud.firestore {
         || email == 'admin@divaborneo.co.id';
     }
 
-    // Helper: [SR-06] Sinkronisasi hirarki peran:
-    // Admin & Environment Manager (Rank 5 & 4, termasuk alias 'Manager')
+    // Helper: [SR-06] Sinkronisasi hirarki peran berbasis peringkat tunggal roleRank():
+    // Admin & Environment Manager (Rank 5 & 4)
     function isAdmin() {
-      let role = getUserRole();
-      return isBreakGlassAdmin()
-        || role in ['Admin', 'ADMIN', 'admin', 'Super Admin', 'Environment Manager', 'Env Manager', 'Manager'];
+      return isBreakGlassAdmin() || roleRank() >= 4;
     }
 
     // Khusus pemegang hak Admin penuh (rank 5) atau break-glass
     function isStrictAdmin() {
-      let role = getUserRole();
-      return isBreakGlassAdmin()
-        || role in ['Admin', 'ADMIN', 'admin', 'Super Admin'];
+      return isBreakGlassAdmin() || roleRank() >= 5;
     }
 
     // Environment Superintendent (Rank 3)
     function isSuperintendent() {
-      let role = getUserRole();
-      return isAdmin()
-        || role in ['Environment Superintendent', 'Superintendent', 'SUPERINTENDENT', 'superintendent'];
+      return isBreakGlassAdmin() || roleRank() >= 3;
     }
 
     // Foreman / Pengawas Lapangan (Rank 2.5)
     function isForeman() {
-      let role = getUserRole();
-      return isSuperintendent()
-        || role in ['Foreman', 'Supervisor'];
+      return isBreakGlassAdmin() || roleRank() >= 2.5;
     }
 
     // Operator (Rank 2)
     function isOperator() {
-      let role = getUserRole();
-      return isForeman()
-        || role in ['Operator', 'OPERATOR', 'operator'];
+      return isBreakGlassAdmin() || roleRank() >= 2;
     }
 
     // Auditor (Rank 1)
     function isAuditor() {
-      let role = getUserRole();
-      return isOperator()
-        || role in ['Auditor', 'auditor'];
+      return isBreakGlassAdmin() || roleRank() >= 1;
     }
 
     // --- DOMAIN VALIDATORS ---

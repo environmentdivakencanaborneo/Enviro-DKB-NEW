@@ -16,7 +16,7 @@ import {
   getFirestore 
 } from 'firebase/firestore';
 import { logger } from './logger';
-import { triggerToast } from './errorHandler';
+import { triggerToast, getAuthRoleDiagnostics } from './errorHandler';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 // Initialize Firebase App
@@ -43,28 +43,24 @@ export interface FirestoreErrorInfo {
     userId?: string | null;
     email?: string | null;
     emailVerified?: boolean | null;
-    isAnonymous?: boolean | null;
-    tenantId?: string | null;
-    providerInfo?: {
-      providerId?: string | null;
-      email?: string | null;
-    }[];
+    rawRolesLevel?: string | null;
+    rawUsersRole?: string | null;
+    effectiveRole?: string;
   };
 }
 
 export function handleFirestoreError(error: unknown, operationType: OperationType, path: string | null): void {
+  const diag = getAuthRoleDiagnostics();
+  const accountEmail = auth.currentUser?.email || diag.email || '(tidak diketahui)';
   const errInfo: FirestoreErrorInfo = {
     error: error instanceof Error ? error.message : String(error),
     authInfo: {
-      userId: auth.currentUser?.uid,
-      email: auth.currentUser?.email,
-      emailVerified: auth.currentUser?.emailVerified,
-      isAnonymous: auth.currentUser?.isAnonymous,
-      tenantId: auth.currentUser?.tenantId,
-      providerInfo: auth.currentUser?.providerData?.map(provider => ({
-        providerId: provider.providerId,
-        email: provider.email,
-      })) || []
+      userId: auth.currentUser?.uid || diag.uid,
+      email: accountEmail,
+      emailVerified: auth.currentUser?.emailVerified ?? diag.emailVerified,
+      rawRolesLevel: diag.rawRolesLevel,
+      rawUsersRole: diag.rawUsersRole,
+      effectiveRole: diag.effectiveRole,
     },
     operationType,
     path
@@ -74,14 +70,18 @@ export function handleFirestoreError(error: unknown, operationType: OperationTyp
 
   const errString = error instanceof Error ? error.message : String(error);
   const moduleName = path || 'data';
-  const isPermissionDenied = 
-    errString.includes('permission-denied') || 
-    errString.includes('permission_denied') || 
+  const isPermissionDenied =
+    errString.includes('permission-denied') ||
+    errString.includes('permission_denied') ||
     errString.includes('Missing or insufficient permissions');
 
+  const isWriteOp = operationType !== OperationType.GET && operationType !== OperationType.LIST;
   const userMessage = isPermissionDenied
-    ? `Akses ditolak pada modul [${moduleName}]. Peran akun Anda belum berwenang atau akun belum disetujui administrator.`
-    : `Terjadi gangguan koneksi data pada modul [${moduleName}].`;
+    ? isWriteOp
+      ? `Akses ditolak pada modul ${moduleName}. Akun: ${accountEmail} (peran efektif klien: ${diag.effectiveRole}). Minta Admin memeriksa roles/{email}.level.`
+      : `Akses ditolak pada modul ${moduleName}. Akun: ${accountEmail} (peran efektif klien: ${diag.effectiveRole}).`
+    : `Terjadi gangguan koneksi data pada modul ${moduleName}.`;
 
   triggerToast(userMessage, 'error');
 }
+

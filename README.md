@@ -107,6 +107,21 @@ Dibangun dengan **React 19, TypeScript 5.8, Vite 6, Tailwind CSS v4 (tema *Neon 
 
 > Akun dengan status `Pending`, `Disabled`, `Rejected`, `Deleted`, atau `isActive == false` maupun `deleted == true` ditolak oleh `isApprovedUser()` di `firestore.rules` dan `isActiveApproved()` di `permissionService.ts`.
 
+### Manajemen Peran (Format `level` yang Sah)
+Seluruh dokumen pada koleksi `/roles/{email}` (field `level`) dan `/users/{uid}` (field `role`) menggunakan daftar nilai kanonik `ROLES` (`src/utils/roles.ts`) berikut:
+- `Admin` (rank `5`)
+- `Environment Manager` (rank `4`)
+- `Environment Superintendent` (rank `3`)
+- `Foreman` (rank `2.5`)
+- `Operator` (rank `2`)
+- `Auditor` (rank `1`)
+- `Viewer` (rank `0`)
+
+**Aturan Resolusi & Normalisasi:**
+1. Untuk kompatibilitas data lama maupun penulisan huruf besar/kecil atau spasi tambahan, baik klien (`normalizeRole()` di `src/utils/roles.ts`) maupun `firestore.rules` (`canonicalRole()` & `getUserRole()`) memetakan alias (`Super Admin` -> `Admin`, `Manager` / `Env Manager` -> `Environment Manager`, `Superintendent` -> `Environment Superintendent`, `Supervisor` -> `Foreman`) secara *case-insensitive* dan mengabaikan spasi di awal/akhir string.
+2. Apabila dokumen `/roles/{email}` tidak memiliki field `level` (atau `level` kosong), baik klien (`fetchUserProfile()`) maupun `firestore.rules` melakukan fallback ke `users/{uid}.role`.
+3. Seluruh penulisan peran dari UI Admin (`AdminManagementView` dan `SettingsModals`) dikunci ke nilai kanonik `ROLES` melalui `assertCanonicalRole()`. Apabila terdapat entri lama non-kanonik atau tanpa field `level`, Admin dapat menekan tombol **Normalisasi Data Peran** pada tab **Role Management & Permission Matrix** untuk menstandarkannya tanpa menghapus data pengguna.
+
 ### Catatan Akun Break-Glass (`isBreakGlassAdmin()`)
 Untuk pemulihan darurat apabila seluruh dokumen `/roles/{email}` terhapus atau rusak, `firestore.rules` mengisolasi dua email berikut secara ketat ke helper `isBreakGlassAdmin()`:
 - `environmentdivakencanaborneo@gmail.com`
@@ -134,14 +149,17 @@ npm run lint
 # atau:
 npx tsc --noEmit
 
-# 4. Pengujian otomatis (unit, FIFO limbah B3, GRK, enkripsi backup, validasi, invarian rules)
-npx tsx --test tests/*.test.ts
+# 4. Pengujian unit & invarian statis (memerlukan Java/emulator hanya untuk test:rules)
+npx tsx --test tests/waterQuality.test.ts tests/firestoreRules.test.ts tests/wasteB3.test.ts tests/ghg.test.ts tests/backupCrypto.test.ts tests/regulatoryAndValidation.test.ts
 
-# 5. Build produksi
+# 5. Pengujian runtime Firestore Rules via Emulator (wajib JDK 17+ terpasang)
+npm run test:rules
+
+# 6. Build produksi
 npm run build
 ```
 
-### Arsitektur Evaluasi, Enkripsi Cadangan & Ketergantungan Backend (Remediasi Audit v3.1.0)
+### Arsitektur Evaluasi, Enkripsi Cadangan & Ketergantungan Backend (Remediasi Audit v3.1.x)
 1. **Model Evaluasi Kepatuhan 5-Status (`src/utils/waterQualityEval.ts`)**:
    - Kesimpulan kepatuhan dipisahkan menjadi `MEMENUHI`, `TIDAK MEMENUHI`, `DATA TIDAK LENGKAP`, `BELUM DIEVALUASI`, dan `TIDAK BERLAKU`.
    - Nilai `null`, `undefined`, string kosong, `NaN`, maupun `Infinity` **tidak pernah** dikonversi menjadi `0`.
@@ -153,7 +171,7 @@ npm run build
    - Seluruh operasi CRUD di klien telah menulis log `beforeData`/`afterData`/`correctionReason` ke `/audit_logs` (*immutable append-only* pada `firestore.rules`) dan mengembalikan status keberhasilan eksplisit (`AuditWriteResult`).
    - Namun, jaminan audit trail yang sepenuhnya kebal dari klien yang dimodifikasi serta sinkronisasi peran melalui *Firebase Auth Custom Claims* **tetap membutuhkan Firebase Cloud Functions / backend tepercaya** (Firestore triggers pada Cloud Functions belum disediakan pada paket aplikasi SPA ini).
 4. **Migrasi Data Aman (`src/utils/migrations.ts`)**:
-   - Administrator dapat menjalankan `runSafeDataMigrations()` melalui panel **Manajemen Pengguna / Administrasi** untuk menambahkan seed standar `STD-WW-PERTEK-2025-TSS`, menutup masa berlaku terbuka `STD-WW-TSS`, menormalisasi profil pengguna aktif (`isApproved: true`), dan menandai riwayat aktivitas GRK lama secara aditif tanpa menghapus data historis.
+   - Administrator dapat menjalankan `runSafeDataMigrations()` maupun `normalizeRolesData()` melalui panel **Manajemen Pengguna / Administrasi** untuk pemutakhiran aditif tanpa menghapus data historis.
 
 ### Cara Deploy `firestore.rules`
 
@@ -161,14 +179,14 @@ npm run build
 ```bash
 # 1. Login & pilih project Firebase PT DKB
 firebase login
-firebase use <PROJECT_ID>
+firebase use dkb-emms
 
 # 2. Validasi & deploy hanya Firestore Security Rules
-firebase deploy --only firestore:rules
+firebase deploy --only firestore:rules --project dkb-emms
 ```
 
 **Opsi B — Melalui AI Studio (lingkungan proyek terhubung):**
-- Pastikan file `/firebase-applet-config.json` sudah terkonfigurasi dan `/firestore.rules` (Revisi 06) mutakhir.
+- Pastikan file `/firebase-applet-config.json` sudah terkonfigurasi dan `/firestore.rules` mutakhir.
 - Jalankan aksi deploy rules Firebase (`DeployRules` / tombol deploy Firebase di AI Studio) setiap kali terjadi perubahan pada `/firestore.rules`.
 
 ---

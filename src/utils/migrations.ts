@@ -7,6 +7,7 @@ import { collection, doc, getDocs, setDoc, updateDoc, serverTimestamp } from 'fi
 import { db, auth } from './firebaseAuth';
 import { INITIAL_STANDARDS_SEED } from '../data/regulations';
 import { auditService } from '../services/auditService';
+import type { Role } from './roles';
 import type { EnvironmentalStandard, GhgActivityData, UserProfile } from '../types';
 
 export interface MigrationReport {
@@ -124,3 +125,170 @@ export async function runSafeDataMigrations(): Promise<MigrationReport> {
 
   return report;
 }
+
+export interface RoleNormalizationItem {
+  email: string;
+  source: 'roles' | 'users' | 'roles+users';
+  oldValue: string;
+  newValue: Role;
+  note: string;
+}
+
+export interface RoleNormalizationReport {
+  scannedRoles: number;
+  scannedUsers: number;
+  fixedCount: number;
+  changes: RoleNormalizationItem[];
+}
+
+/**
+ * Migrasi data peran (khusus Admin):
+ * - Memindai koleksi `roles` dan `users`.
+ * - Menulis ulang `roles/{email}.level` yang tidak kanonik ke nilai kanonik dari `ROLES`.
+ * - Membuat field `level` bila dokumen `roles/{email}` hanya memiliki field `role` (atau kosong, fallback `users.role`).
+ * - Menyelaraskan `users/{uid}.role` yang belum kanonik tanpa menghapus data apa pun.
+ * - Mencatat perubahan ke `audit_logs` dengan action `'role_change'`.
+ */
+export async function normalizeRolesData(): Promise<RoleNormalizationReport> {
+  const { isCanonicalRole, normalizeRole } = await import('./roles');
+  const [rolesSnap, usersSnap] = await Promise.all([
+    getDocs(collection(db, 'roles')),
+    getDocs(collection(db, 'users')),
+  ]);
+
+  const userByEmail = new Map<string, { uid: string; data: Record<string, any> }>();
+  usersSnap.docs.forEach((uDoc) => {
+    const data = uDoc.data() as Record<string, any>;
+    if (typeof data.email === 'string' && data.email.trim()) {
+      userByEmail.set(data.email.trim(), { uid: uDoc.id, data });
+    }
+  });
+
+  const existingRoleEmails = new Set<string>();
+  const changes: RoleNormalizationItem[] = [];
+  const nowIso = new Date().toISOString();
+
+  // 1. Pindai seluruh dokumen pada koleksi `roles`
+  for (const rDoc of rolesSnap.docs) {
+    const email = rDoc.id;
+    existingRoleEmails.add(email);
+    const data = rDoc.data() as Record<string, any>;
+    const rawLevel = data.level;
+    const hasLevel = typeof rawLevel === 'string' && rawLevel.trim().length > 0;
+    const legacyRoleField = typeof data.role === 'string' && data.role.trim().length > 0 ? data.role : null;
+    const matchedUser = userByEmail.get(email) || userByEmail.get(email.trim().toLowerCase());
+    const userRoleField = matchedUser && typeof matchedUser.data.role === 'string' && matchedUser.data.role.trim().length > 0
+      ? matchedUser.data.role
+      : null;
+
+    if (!hasLevel) {
+      const sourceRaw = legacyRoleField || userRoleField || 'Viewer';
+      const targetRole = normalizeRole(sourceRaw);
+      const oldDesc = legacyRoleField
+        ? `(tanpa field level; role="${legacyRoleField}")`
+        : userRoleField
+          ? `(tanpa field level; users.role="${userRoleField}")`
+          : '(kosong / tanpa field level)';
+
+      await setDoc(doc(db, 'roles', email), {
+        level: targetRole,
+        updatedAt: nowIso,
+      }, { merge: true });
+
+      changes.push({
+        email,
+        source: 'roles',
+        oldValue: oldDesc,
+        newValue: targetRole,
+        note: 'Menambahkan field level kanonik pada dokumen roles.',
+      });
+    } else if (!isCanonicalRole(rawLevel)) {
+      const targetRole = normalizeRole(rawLevel);
+      await setDoc(doc(db, 'roles', email), {
+        level: targetRole,
+        updatedAt: nowIso,
+      }, { merge: true });
+
+      changes.push({
+        email,
+        source: 'roles',
+        oldValue: String(rawLevel),
+        newValue: targetRole,
+        note: 'Menulis ulang roles.level ke nilai kanonik ROLES.',
+      });
+    }
+  }
+
+  // 2. Pindai dokumen `users` untuk role non-kanonik atau akun aktif tanpa dokumen roles
+  for (const uDoc of usersSnap.docs) {
+    const u = uDoc.data() as Record<string, any>;
+    if (u.deleted === true) continue;
+    const email = typeof u.email === 'string' && u.email.trim() ? u.email.trim() : uDoc.id;
+    const rawUserRole = u.role;
+    const hasCanonicalUserRole = isCanonicalRole(rawUserRole);
+    const targetUserRole = normalizeRole(rawUserRole);
+
+    if (!hasCanonicalUserRole) {
+      await updateDoc(doc(db, 'users', uDoc.id), {
+        role: targetUserRole,
+        updatedAt: nowIso,
+      });
+
+      let alsoCreatedRoleDoc = false;
+      if (u.status === 'Active' && u.isApproved === true && typeof u.email === 'string' && u.email.trim() && !existingRoleEmails.has(u.email.trim())) {
+        await setDoc(doc(db, 'roles', u.email.trim()), {
+          level: targetUserRole,
+          updatedAt: nowIso,
+        }, { merge: true });
+        existingRoleEmails.add(u.email.trim());
+        alsoCreatedRoleDoc = true;
+      }
+
+      const existingIdx = changes.findIndex(c => c.email === email);
+      if (existingIdx >= 0) {
+        changes[existingIdx] = {
+          ...changes[existingIdx],
+          source: 'roles+users',
+          note: `${changes[existingIdx].note} & users.role diselaraskan (${String(rawUserRole ?? '(kosong)')} -> ${targetUserRole}).`,
+        };
+      } else {
+        changes.push({
+          email,
+          source: alsoCreatedRoleDoc ? 'roles+users' : 'users',
+          oldValue: typeof rawUserRole === 'string' && rawUserRole.length > 0 ? rawUserRole : '(kosong)',
+          newValue: targetUserRole,
+          note: alsoCreatedRoleDoc
+            ? 'Menyelaraskan users.role dan membuat roles/{email}.level kanonik.'
+            : 'Menyelaraskan users.role ke nilai kanonik ROLES.',
+        });
+      }
+    }
+  }
+
+  const report: RoleNormalizationReport = {
+    scannedRoles: rolesSnap.size,
+    scannedUsers: usersSnap.size,
+    fixedCount: changes.length,
+    changes,
+  };
+
+  if (changes.length > 0) {
+    const actor = auth.currentUser?.email || 'Admin';
+    const summaryList = changes.slice(0, 12).map(c => `${c.email}: ${c.oldValue} -> ${c.newValue}`).join('; ');
+    await auditService.createLog({
+      collection: 'roles',
+      recordId: 'bulk-role-normalization',
+      module: 'role_management',
+      action: 'role_change',
+      details: `Normalisasi Data Peran oleh ${actor}: ${changes.length} entri diperbaiki (${summaryList}${changes.length > 12 ? '; ...' : ''})`,
+      afterData: {
+        scannedRoles: report.scannedRoles,
+        scannedUsers: report.scannedUsers,
+        fixedCount: report.fixedCount,
+      },
+    });
+  }
+
+  return report;
+}
+

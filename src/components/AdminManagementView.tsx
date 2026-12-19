@@ -30,7 +30,8 @@ import {
   Activity,
   FileText,
   Lock,
-  ChevronRight
+  ChevronRight,
+  RefreshCw
 } from 'lucide-react';
 import { 
   collection, 
@@ -46,12 +47,12 @@ import {
 import { db } from '../utils/firebaseAuth';
 import { UserProfile } from '../types';
 import { useAuth } from '../services/authService';
-import { isAdmin as isAdminRole } from '../services/permissionService';
+import { canAccessModule, isAdmin as isAdminRole } from '../services/permissionService';
 import { auditService } from '../services/auditService';
-import { ROLES } from '../utils/roles';
+import { ROLES, assertCanonicalRole, isCanonicalRole, normalizeRole, Role } from '../utils/roles';
 import { getTimeMs, formatTimestamp } from '../utils/dateUtils';
-import { runSafeDataMigrations } from '../utils/migrations';
-import { triggerToast as pushGlobalToast } from '../utils/errorHandler';
+import { runSafeDataMigrations, normalizeRolesData, RoleNormalizationReport } from '../utils/migrations';
+import { triggerToast as pushGlobalToast, handleGlobalError } from '../utils/errorHandler';
 import StatusBadge from './StatusBadge';
 import EmptyState from './EmptyState';
 import TableSkeleton from './TableSkeleton';
@@ -101,6 +102,7 @@ const MODULE_PERMISSIONS = [
 export default function AdminManagementView({ initialTab = 'approval' }: AdminManagementViewProps) {
   const { user: currentUser, profile: currentProfile, sendPasswordReset } = useAuth();
   const canManageUsers = isAdminRole(currentProfile);
+  const canStrictAdmin = canAccessModule(currentProfile, 'role_management');
   const [activeTab, setActiveTab] = useState<'approval' | 'users' | 'roles' | 'audit'>(
     canManageUsers ? initialTab : 'audit'
   );
@@ -111,8 +113,18 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
 
   // State pools
   const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [rolesDocs, setRolesDocs] = useState<Array<{
+    email: string;
+    rawLevel: string | null;
+    legacyRole: string | null;
+    canonicalRole: Role;
+    hasMissingLevel: boolean;
+    isNonCanonical: boolean;
+    updatedAt?: any;
+  }>>([]);
   const [auditLogs, setAuditLogs] = useState<any[]>([]);
   const [loadingUsers, setLoadingUsers] = useState(true);
+  const [loadingRoles, setLoadingRoles] = useState(true);
   const [loadingAudit, setLoadingAudit] = useState(true);
 
   // Search & Filters
@@ -128,11 +140,13 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
   const [selectedNewRole, setSelectedNewRole] = useState<string>('Viewer');
   const [actionSuccessMsg, setActionSuccessMsg] = useState<string | null>(null);
   const [isMigrating, setIsMigrating] = useState(false);
+  const [isNormalizingRoles, setIsNormalizingRoles] = useState(false);
+  const [normalizationReport, setNormalizationReport] = useState<RoleNormalizationReport | null>(null);
 
   // Permission Matrix State
   const [permissionMatrix, setPermissionMatrix] = useState<Record<string, Record<string, boolean>>>({});
 
-  // Real-time listener for users (Admin only — menghindari permission-denied pada Auditor / read-only)
+  // Real-time listener for users (Admin/Manager only — menghindari permission-denied pada Auditor / read-only)
   useEffect(() => {
     if (!canManageUsers) {
       setUsersList([]);
@@ -163,6 +177,45 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     }, (err) => {
       console.error("Error subscribing to users list:", err);
       setLoadingUsers(false);
+    });
+
+    return () => unsubscribe();
+  }, [canManageUsers]);
+
+  // Real-time listener for /roles collection (Admin/Manager read)
+  useEffect(() => {
+    if (!canManageUsers) {
+      setRolesDocs([]);
+      setLoadingRoles(false);
+      return;
+    }
+    setLoadingRoles(true);
+    const unsubscribe = onSnapshot(collection(db, 'roles'), (snapshot) => {
+      const items = snapshot.docs.map((docSnap) => {
+        const data = docSnap.data() as Record<string, any>;
+        const rawLevel = typeof data.level === 'string' ? data.level : null;
+        const legacyRole = typeof data.role === 'string' ? data.role : null;
+        const hasMissingLevel = !rawLevel || rawLevel.trim().length === 0;
+        const isNonCanonical = hasMissingLevel || !isCanonicalRole(rawLevel);
+        return {
+          email: docSnap.id,
+          rawLevel,
+          legacyRole,
+          canonicalRole: normalizeRole(rawLevel ?? legacyRole ?? 'Viewer'),
+          hasMissingLevel,
+          isNonCanonical,
+          updatedAt: data.updatedAt,
+        };
+      });
+      items.sort((a, b) => {
+        if (a.isNonCanonical !== b.isNonCanonical) return a.isNonCanonical ? -1 : 1;
+        return a.email.localeCompare(b.email);
+      });
+      setRolesDocs(items);
+      setLoadingRoles(false);
+    }, (err) => {
+      console.error("Error subscribing to roles list:", err);
+      setLoadingRoles(false);
     });
 
     return () => unsubscribe();
@@ -248,12 +301,13 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
   const handleApproveConfirm = async () => {
     if (!approveUserTarget || !approveUserTarget.uid) return;
     try {
+      const canonicalRole = assertCanonicalRole(selectedApproveRole);
       const userRef = doc(db, 'users', approveUserTarget.uid);
       const updatePayload = {
         status: 'Active',
         isApproved: true,
         isActive: true,
-        role: selectedApproveRole,
+        role: canonicalRole,
         approvedBy: currentUser?.email || 'Admin',
         approvedAt: new Date().toISOString(),
         updatedAt: new Date().toISOString()
@@ -263,7 +317,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
 
       if (approveUserTarget.email) {
         await setDoc(doc(db, 'roles', approveUserTarget.email), {
-          level: selectedApproveRole,
+          level: canonicalRole,
           updatedAt: new Date().toISOString()
         }, { merge: true });
       }
@@ -271,22 +325,21 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       await auditService.createLog({
         collection: 'users',
         recordId: approveUserTarget.uid,
-        action: 'update',
-        details: `APPROVE_USER: ${approveUserTarget.email} assigned role ${selectedApproveRole} by ${currentUser?.email}`
+        action: 'approve',
+        details: `APPROVE_USER: ${approveUserTarget.email} diberi peran ${canonicalRole} oleh ${currentUser?.email}`
       });
 
-      triggerToast(`Pengguna ${approveUserTarget.fullName || approveUserTarget.email} berhasil disetujui sebagai ${selectedApproveRole}.`);
+      triggerToast(`Pengguna ${approveUserTarget.fullName || approveUserTarget.email} berhasil disetujui sebagai ${canonicalRole}.`);
       setApproveUserTarget(null);
     } catch (err: any) {
-      console.error("Approve failed:", err);
-      alert("Gagal menyetujui pengguna: " + err.message);
+      handleGlobalError(err, 'Persetujuan Pengguna');
     }
   };
 
   const handleRejectConfirm = async () => {
     if (!rejectUserTarget || !rejectUserTarget.uid) return;
     if (!rejectReason.trim()) {
-      alert("Alasan penolakan wajib diisi.");
+      pushGlobalToast('Alasan penolakan wajib diisi.', 'warning');
       return;
     }
     try {
@@ -304,16 +357,15 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       await auditService.createLog({
         collection: 'users',
         recordId: rejectUserTarget.uid,
-        action: 'update',
-        details: `REJECT_USER: ${rejectUserTarget.email} by ${currentUser?.email}. Reason: ${rejectReason}`
+        action: 'reject',
+        details: `REJECT_USER: ${rejectUserTarget.email} oleh ${currentUser?.email}. Alasan: ${rejectReason}`
       });
 
       triggerToast(`Pendaftaran ${rejectUserTarget.fullName || rejectUserTarget.email} telah ditolak.`);
       setRejectUserTarget(null);
       setRejectReason('');
     } catch (err: any) {
-      console.error("Reject failed:", err);
-      alert("Gagal menolak pengguna: " + err.message);
+      handleGlobalError(err, 'Penolakan Pengguna');
     }
   };
 
@@ -321,6 +373,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     if (!u.uid) return;
     if (!confirm(`Nonaktifkan akses pengguna ${u.fullName || u.email}?`)) return;
     try {
+      const viewerRole = assertCanonicalRole('Viewer');
       await updateDoc(doc(db, 'users', u.uid), {
         status: 'Disabled',
         isApproved: false,
@@ -329,7 +382,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       });
       if (u.email) {
         await setDoc(doc(db, 'roles', u.email), {
-          level: 'Viewer',
+          level: viewerRole,
           updatedAt: new Date().toISOString()
         }, { merge: true });
       }
@@ -337,11 +390,11 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         collection: 'users',
         recordId: u.uid,
         action: 'update',
-        details: `DISABLE_USER: ${u.email} disabled by ${currentUser?.email}`
+        details: `DISABLE_USER: ${u.email} dinonaktifkan oleh ${currentUser?.email}`
       });
       triggerToast(`Pengguna ${u.email} berhasil dinonaktifkan.`);
     } catch (err: any) {
-      alert("Gagal menonaktifkan pengguna: " + err.message);
+      handleGlobalError(err, 'Nonaktifkan Pengguna');
     }
   };
 
@@ -358,11 +411,11 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         collection: 'users',
         recordId: u.uid,
         action: 'update',
-        details: `ENABLE_USER: ${u.email} enabled by ${currentUser?.email}`
+        details: `ENABLE_USER: ${u.email} diaktifkan oleh ${currentUser?.email}`
       });
       triggerToast(`Pengguna ${u.email} berhasil diaktifkan kembali.`);
     } catch (err: any) {
-      pushGlobalToast('Gagal mengaktifkan pengguna: ' + err.message, 'error');
+      handleGlobalError(err, 'Aktifkan Pengguna');
     }
   };
 
@@ -386,7 +439,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       });
       triggerToast(`Akun ${u.email} berhasil ditangguhkan (Suspended).`);
     } catch (err: any) {
-      pushGlobalToast('Gagal menangguhkan pengguna: ' + err.message, 'error');
+      handleGlobalError(err, 'Tangguhkan Pengguna');
     }
   };
 
@@ -399,9 +452,69 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       );
       pushGlobalToast('Migrasi aman database selesai dijalankan.', 'success');
     } catch (err: any) {
-      pushGlobalToast('Gagal menjalankan migrasi aman: ' + (err?.message || 'Unknown error'), 'error');
+      handleGlobalError(err, 'Migrasi Aman Data');
     } finally {
       setIsMigrating(false);
+    }
+  };
+
+  const handleNormalizeRoles = async () => {
+    if (!canStrictAdmin) {
+      pushGlobalToast('Normalisasi data peran hanya diizinkan untuk Admin penuh.', 'error');
+      return;
+    }
+    setIsNormalizingRoles(true);
+    try {
+      const report = await normalizeRolesData();
+      setNormalizationReport(report);
+      if (report.fixedCount === 0) {
+        triggerToast(`Pemindaian selesai (${report.scannedRoles} roles, ${report.scannedUsers} users): seluruh data peran sudah kanonik.`);
+        pushGlobalToast('Seluruh data peran sudah sesuai standar kanonik ROLES.', 'success');
+      } else {
+        triggerToast(`Normalisasi selesai: ${report.fixedCount} entri peran diperbaiki ke nilai kanonik ROLES.`);
+        pushGlobalToast(`Normalisasi Data Peran berhasil memperbarui ${report.fixedCount} entri.`, 'success');
+      }
+    } catch (err: any) {
+      handleGlobalError(err, 'Normalisasi Data Peran');
+    } finally {
+      setIsNormalizingRoles(false);
+    }
+  };
+
+  const handleInlineRoleLevelUpdate = async (email: string, nextRole: string) => {
+    if (!canStrictAdmin) {
+      pushGlobalToast('Perubahan dokumen roles/{email} hanya diizinkan untuk Admin.', 'error');
+      return;
+    }
+    try {
+      const canonicalRole = assertCanonicalRole(nextRole);
+      const existingRoleEntry = rolesDocs.find((r) => r.email === email);
+      await setDoc(doc(db, 'roles', email), {
+        level: canonicalRole,
+        updatedAt: new Date().toISOString(),
+      }, { merge: true });
+
+      const matchedUser = usersList.find((u) => u.email?.toLowerCase() === email.toLowerCase());
+      if (matchedUser?.uid) {
+        await updateDoc(doc(db, 'users', matchedUser.uid), {
+          role: canonicalRole,
+          updatedAt: new Date().toISOString(),
+        });
+      }
+
+      await auditService.createLog({
+        collection: 'roles',
+        module: 'role_management',
+        recordId: email,
+        action: 'role_change',
+        details: `Memperbarui roles/${email}.level dari "${existingRoleEntry?.rawLevel ?? '(kosong)'}" ke "${canonicalRole}" oleh ${currentUser?.email}`,
+        beforeData: existingRoleEntry ? { level: existingRoleEntry.rawLevel } : null,
+        afterData: { level: canonicalRole },
+      });
+
+      triggerToast(`Peran roles/${email} berhasil disimpan sebagai ${canonicalRole}.`);
+    } catch (err: any) {
+      handleGlobalError(err, 'Ubah Penetapan Peran');
     }
   };
 
@@ -414,11 +527,11 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         collection: 'users',
         recordId: u.uid || u.email,
         action: 'update',
-        details: `RESET_PASSWORD email sent to ${u.email} by ${currentUser?.email}`
+        details: `RESET_PASSWORD email dikirim ke ${u.email} oleh ${currentUser?.email}`
       });
       triggerToast(`Email reset password berhasil dikirim ke ${u.email}.`);
     } catch (err: any) {
-      alert("Gagal mengirim reset password: " + err.message);
+      handleGlobalError(err, 'Reset Password Pengguna');
     }
   };
 
@@ -426,6 +539,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
     if (!u.uid) return;
     if (!confirm(`Hapus pengguna ${u.fullName || u.email}? Pengguna akan dihapus secara soft-delete.`)) return;
     try {
+      const viewerRole = assertCanonicalRole('Viewer');
       await updateDoc(doc(db, 'users', u.uid), {
         deleted: true,
         status: 'Deleted',
@@ -437,7 +551,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
       });
       if (u.email) {
         await setDoc(doc(db, 'roles', u.email), {
-          level: 'Viewer',
+          level: viewerRole,
           updatedAt: new Date().toISOString()
         }, { merge: true });
       }
@@ -445,37 +559,41 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
         collection: 'users',
         recordId: u.uid,
         action: 'delete',
-        details: `DELETE_USER (soft delete): ${u.email} deleted by ${currentUser?.email}`
+        details: `DELETE_USER (soft delete): ${u.email} dihapus oleh ${currentUser?.email}`
       });
       triggerToast(`Pengguna ${u.email} berhasil dihapus.`);
     } catch (err: any) {
-      alert("Gagal menghapus pengguna: " + err.message);
+      handleGlobalError(err, 'Hapus Pengguna');
     }
   };
 
   const handleEditRoleConfirm = async () => {
     if (!editRoleTarget || !editRoleTarget.uid) return;
     try {
+      const canonicalRole = assertCanonicalRole(selectedNewRole);
       await updateDoc(doc(db, 'users', editRoleTarget.uid), {
-        role: selectedNewRole,
+        role: canonicalRole,
         updatedAt: new Date().toISOString()
       });
       if (editRoleTarget.email) {
         await setDoc(doc(db, 'roles', editRoleTarget.email), {
-          level: selectedNewRole,
+          level: canonicalRole,
           updatedAt: new Date().toISOString()
         }, { merge: true });
       }
       await auditService.createLog({
         collection: 'users',
+        module: 'role_management',
         recordId: editRoleTarget.uid,
-        action: 'update',
-        details: `CHANGE_ROLE: ${editRoleTarget.email} role changed to ${selectedNewRole} by ${currentUser?.email}`
+        action: 'role_change',
+        details: `CHANGE_ROLE: ${editRoleTarget.email} peran diubah menjadi ${canonicalRole} oleh ${currentUser?.email}`,
+        beforeData: { role: editRoleTarget.role },
+        afterData: { role: canonicalRole },
       });
-      triggerToast(`Peran pengguna ${editRoleTarget.email} berhasil diubah ke ${selectedNewRole}.`);
+      triggerToast(`Peran pengguna ${editRoleTarget.email} berhasil diubah ke ${canonicalRole}.`);
       setEditRoleTarget(null);
     } catch (err: any) {
-      alert("Gagal memperbarui peranan: " + err.message);
+      handleGlobalError(err, 'Ubah Peran Pengguna');
     }
   };
 
@@ -809,10 +927,21 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                       </td>
                       <td className="font-mono text-text-mid">{u.email}</td>
                       <td>
-                        <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 inline-flex items-center gap-1">
-                          <ShieldCheck className="w-3 h-3 text-neon-cyan" />
-                          {u.role || 'Viewer'}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 inline-flex items-center gap-1">
+                            <ShieldCheck className="w-3 h-3 text-neon-cyan" />
+                            {u.role || 'Viewer'}
+                          </span>
+                          {!isCanonicalRole(u.role) && (
+                            <span
+                              className="px-2 py-0.5 rounded-full text-[9px] font-bold bg-neon-amber/15 text-neon-amber border border-neon-amber/35 inline-flex items-center gap-1"
+                              title={`Nilai users.role tidak kanonik (${String(u.role ?? 'kosong')}); jalankan Normalisasi Data Peran di tab Roles.`}
+                            >
+                              <AlertTriangle className="w-2.5 h-2.5" />
+                              Non-Kanonik
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td>
                         <p className="text-text-hi font-medium">{u.department || '-'}</p>
@@ -843,7 +972,7 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
                           <button
                             onClick={() => {
                               setEditRoleTarget(u);
-                              setSelectedNewRole(u.role || 'Viewer');
+                              setSelectedNewRole(normalizeRole(u.role || 'Viewer'));
                             }}
                             title="Ubah Peran (Role)"
                             className="p-1.5 bg-neon-cyan/15 text-neon-cyan hover:bg-neon-cyan/25 border border-neon-cyan/30 rounded-lg transition-colors cursor-pointer"
@@ -909,60 +1038,216 @@ export default function AdminManagementView({ initialTab = 'approval' }: AdminMa
 
       {/* TAB CONTENT 3: ROLE MANAGEMENT & PERMISSION MATRIX */}
       {activeTab === 'roles' && (
-        <div className="glass-panel border border-border-neon rounded-3xl p-6 space-y-5">
-          <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 border-b border-border-subtle pb-4">
-            <div>
-              <h2 className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
-                <ShieldCheck className="w-5 h-5 text-neon-cyan" />
-                Matriks Hak Akses & Peranan (RBAC)
-              </h2>
-              <p className="text-xs text-text-mid">
-                Konfigurasi otorisasi modul aplikasi berdasarkan peranan jabatan teknis dan manajerial.
-              </p>
+        <div className="space-y-6">
+          {/* Direktori Dokumen roles/{email} & Normalisasi Data Peran (Admin Only) */}
+          <div className="glass-panel border border-border-neon rounded-3xl p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 border-b border-border-subtle pb-4">
+              <div>
+                <h2 className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
+                  <Lock className="w-5 h-5 text-neon-cyan" />
+                  Penetapan Peran Akun (Koleksi <span className="font-mono text-neon-cyan">roles/&#123;email&#125;</span>)
+                </h2>
+                <p className="text-xs text-text-mid">
+                  Sumber otorisasi utama untuk Firestore Security Rules. Seluruh nilai <code className="font-mono text-text-hi">level</code> wajib sesuai konstanta kanonik <code className="font-mono text-text-hi">ROLES</code>.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {rolesDocs.some((r) => r.isNonCanonical) && (
+                  <span className="px-3 py-1.5 rounded-xl text-[11px] font-bold bg-neon-amber/15 text-neon-amber border border-neon-amber/35 inline-flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5" />
+                    {rolesDocs.filter((r) => r.isNonCanonical).length} Entri Perlu Normalisasi
+                  </span>
+                )}
+                {canStrictAdmin && (
+                  <button
+                    id="normalize-roles-btn"
+                    type="button"
+                    disabled={isNormalizingRoles}
+                    onClick={handleNormalizeRoles}
+                    className="neon-btn-primary px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 cursor-pointer disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${isNormalizingRoles ? 'animate-spin' : ''}`} />
+                    {isNormalizingRoles ? 'Menormalisasi...' : 'Normalisasi Data Peran'}
+                  </button>
+                )}
+              </div>
             </div>
+
+            {!canStrictAdmin && (
+              <div className="p-3 rounded-2xl bg-neon-amber/10 border border-neon-amber/30 text-[11px] text-neon-amber flex items-center gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                <span>Hanya akun dengan peran <strong>Admin</strong> penuh yang dapat menulis ulang dokumen koleksi <code className="font-mono">roles</code> atau menjalankan normalisasi data peran.</span>
+              </div>
+            )}
+
+            {normalizationReport && (
+              <div className={`p-4 rounded-2xl border space-y-2.5 text-xs ${
+                normalizationReport.fixedCount > 0
+                  ? 'bg-neon-green/10 border-neon-green/35'
+                  : 'bg-neon-cyan/10 border-neon-cyan/35'
+              }`}>
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-text-hi flex items-center gap-2">
+                    <CheckCircle2 className="w-4 h-4 text-neon-green" />
+                    Laporan Normalisasi Data Peran ({normalizationReport.fixedCount} entri diperbaiki)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setNormalizationReport(null)}
+                    className="text-text-mid hover:text-text-hi p-1 cursor-pointer"
+                    aria-label="Tutup laporan normalisasi"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+                <p className="text-[11px] text-text-mid font-mono">
+                  Dipindai: {normalizationReport.scannedRoles} dokumen roles · {normalizationReport.scannedUsers} dokumen users
+                </p>
+                {normalizationReport.changes.length === 0 ? (
+                  <p className="text-[11px] text-text-hi">Seluruh dokumen peran sudah kanonik; tidak ada perubahan yang diperlukan.</p>
+                ) : (
+                  <div className="max-h-44 overflow-y-auto space-y-1 bg-bg-0/60 border border-border-subtle rounded-xl p-3 font-mono text-[11px]">
+                    {normalizationReport.changes.map((ch, idx) => (
+                      <div key={`${ch.email}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 py-1 border-b border-border-subtle/50 last:border-b-0">
+                        <span className="text-neon-cyan">{ch.email}</span>
+                        <span className="text-text-mid">
+                          <span className="text-neon-amber">{ch.oldValue}</span>
+                          {' → '}
+                          <span className="text-neon-green font-bold">{ch.newValue}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {loadingRoles ? (
+              <TableSkeleton columns={5} rows={4} />
+            ) : rolesDocs.length === 0 ? (
+              <EmptyState
+                icon={ShieldCheck}
+                title="Belum Ada Dokumen Koleksi Roles"
+                description="Dokumen roles/{email} akan dibuat otomatis saat persetujuan pengguna atau melalui Normalisasi Data Peran."
+              />
+            ) : (
+              <div className="overflow-x-auto rounded-2xl border border-border-neon bg-bg-1/40">
+                <table className="neon-table">
+                  <thead>
+                    <tr>
+                      <th className="pl-4">Email Akun</th>
+                      <th>Nilai <code className="font-mono">level</code> Tersimpan</th>
+                      <th>Status Format</th>
+                      <th>Peran Kanonik</th>
+                      <th className="pr-4 text-right">Ubah ke Nilai Kanonik</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rolesDocs.map((entry) => (
+                      <tr key={entry.email}>
+                        <td className="pl-4 font-mono text-text-hi text-xs">{entry.email}</td>
+                        <td className="font-mono text-xs">
+                          {entry.hasMissingLevel ? (
+                            <span className="text-neon-amber italic">
+                              (tidak ada field level{entry.legacyRole ? `; role="${entry.legacyRole}"` : ''})
+                            </span>
+                          ) : (
+                            <span className={entry.isNonCanonical ? 'text-neon-amber font-bold' : 'text-text-mid'}>
+                              &ldquo;{entry.rawLevel}&rdquo;
+                            </span>
+                          )}
+                        </td>
+                        <td>
+                          {entry.isNonCanonical ? (
+                            <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-neon-amber/15 text-neon-amber border border-neon-amber/35 inline-flex items-center gap-1">
+                              <AlertTriangle className="w-3 h-3" />
+                              {entry.hasMissingLevel ? 'Tanpa Field level' : 'Non-Kanonik'}
+                            </span>
+                          ) : (
+                            <StatusBadge status="Safe" label="Kanonik" />
+                          )}
+                        </td>
+                        <td>
+                          <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30">
+                            {entry.canonicalRole}
+                          </span>
+                        </td>
+                        <td className="pr-4 text-right">
+                          <select
+                            disabled={!canStrictAdmin}
+                            value={entry.canonicalRole}
+                            onChange={(e) => handleInlineRoleLevelUpdate(entry.email, e.target.value)}
+                            className="px-2.5 py-1.5 text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                          >
+                            {AVAILABLE_ROLES.map((r) => (
+                              <option key={r} value={r}>{r}</option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
 
-          <div className="overflow-x-auto rounded-2xl border border-border-neon bg-bg-1/40">
-            <table className="neon-table">
-              <thead>
-                <tr>
-                  <th className="pl-4 w-64">Modul / Fitur Aplikasi</th>
-                  {AVAILABLE_ROLES.map(role => (
-                    <th key={role} className="text-center min-w-[110px]">
-                      {role}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {MODULE_PERMISSIONS.map(mod => (
-                  <tr key={mod.key}>
-                    <td className="pl-4 font-bold text-text-hi">
-                      {mod.label}
-                    </td>
-                    {AVAILABLE_ROLES.map(role => {
-                      const isAllowed = permissionMatrix[role]?.[mod.key] ?? false;
-                      return (
-                        <td key={role} className="text-center">
-                          <button
-                            type="button"
-                            onClick={() => togglePermission(role, mod.key)}
-                            className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer ${
-                              isAllowed
-                                ? 'bg-neon-green/15 text-neon-green border border-neon-green/40 hover:bg-neon-green/25 shadow-glow-green'
-                                : 'bg-bg-0/60 text-text-low border border-border-subtle hover:bg-bg-2 hover:text-text-mid'
-                            }`}
-                            title={`${role}: ${isAllowed ? 'Diizinkan' : 'Dilarang'}`}
-                          >
-                            {isAllowed ? <Check className="w-4 h-4 font-bold" /> : <X className="w-3.5 h-3.5" />}
-                          </button>
-                        </td>
-                      );
-                    })}
+          <div className="glass-panel border border-border-neon rounded-3xl p-6 space-y-5">
+            <div className="flex flex-col sm:flex-row justify-between sm:items-center gap-4 border-b border-border-subtle pb-4">
+              <div>
+                <h2 className="text-base font-bold text-text-hi font-heading flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-neon-cyan" />
+                  Matriks Hak Akses & Peranan (RBAC)
+                </h2>
+                <p className="text-xs text-text-mid">
+                  Konfigurasi otorisasi modul aplikasi berdasarkan peranan jabatan teknis dan manajerial.
+                </p>
+              </div>
+            </div>
+
+            <div className="overflow-x-auto rounded-2xl border border-border-neon bg-bg-1/40">
+              <table className="neon-table">
+                <thead>
+                  <tr>
+                    <th className="pl-4 w-64">Modul / Fitur Aplikasi</th>
+                    {AVAILABLE_ROLES.map(role => (
+                      <th key={role} className="text-center min-w-[110px]">
+                        {role}
+                      </th>
+                    ))}
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {MODULE_PERMISSIONS.map(mod => (
+                    <tr key={mod.key}>
+                      <td className="pl-4 font-bold text-text-hi">
+                        {mod.label}
+                      </td>
+                      {AVAILABLE_ROLES.map(role => {
+                        const isAllowed = permissionMatrix[role]?.[mod.key] ?? false;
+                        return (
+                          <td key={role} className="text-center">
+                            <button
+                              type="button"
+                              onClick={() => togglePermission(role, mod.key)}
+                              className={`w-7 h-7 rounded-lg inline-flex items-center justify-center transition-all cursor-pointer ${
+                                isAllowed
+                                  ? 'bg-neon-green/15 text-neon-green border border-neon-green/40 hover:bg-neon-green/25 shadow-glow-green'
+                                  : 'bg-bg-0/60 text-text-low border border-border-subtle hover:bg-bg-2 hover:text-text-mid'
+                              }`}
+                              title={`${role}: ${isAllowed ? 'Diizinkan' : 'Dilarang'}`}
+                            >
+                              {isAllowed ? <Check className="w-4 h-4 font-bold" /> : <X className="w-3.5 h-3.5" />}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

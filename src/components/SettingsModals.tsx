@@ -6,7 +6,7 @@
 import React, { useState, useEffect } from 'react';
 import { GoogleSyncConfig } from '../types';
 import { canAccessModule } from '../services/permissionService';
-import { ROLES } from '../utils/roles';
+import { ROLES, assertCanonicalRole, isCanonicalRole, normalizeRole, Role } from '../utils/roles';
 import {
   X,
   HelpCircle,
@@ -317,7 +317,7 @@ export default function SettingsModals({
   const [isSavingUser, setIsSavingUser] = useState(false);
   const [userSaveError, setUserSaveError] = useState<string | null>(null);
 
-  const [rolesList, setRolesList] = useState<{ email: string; role: string }[]>([]);
+  const [rolesList, setRolesList] = useState<{ email: string; role: Role; rawLevel: string; isNonCanonical: boolean }[]>([]);
   const [isLoadingRoles, setIsLoadingRoles] = useState(false);
   const [roleUpdateMsg, setRoleUpdateMsg] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
@@ -331,7 +331,18 @@ export default function SettingsModals({
     setIsLoadingRoles(true);
     try {
       const snap = await getDocs(collection(db, 'roles'));
-      const list = snap.docs.map((d) => ({ email: d.id, role: d.data().level || 'Viewer' }));
+      const list = snap.docs.map((d) => {
+        const data = d.data() as Record<string, any>;
+        const rawLevel = typeof data.level === 'string'
+          ? data.level
+          : (typeof data.role === 'string' ? `(tanpa level; role=${data.role})` : '(kosong)');
+        return {
+          email: d.id,
+          role: normalizeRole(data.level ?? data.role ?? 'Viewer'),
+          rawLevel,
+          isNonCanonical: !isCanonicalRole(data.level),
+        };
+      });
       setRolesList(list);
     } catch (e) {
       console.error(e);
@@ -344,19 +355,22 @@ export default function SettingsModals({
     if (!canManageRoles) return;
     setRoleUpdateMsg(null);
     try {
-      await setDoc(doc(db, 'roles', email), { level: newRole, updatedAt: new Date().toISOString() }, { merge: true });
+      const canonicalRole = assertCanonicalRole(newRole);
+      await setDoc(doc(db, 'roles', email), { level: canonicalRole, updatedAt: new Date().toISOString() }, { merge: true });
       await auditService.createLog({
         module: 'role_management',
         collection: 'roles',
         recordId: email,
         action: 'role_change',
-        details: `Changed role for ${email} to ${newRole}`,
+        details: `Mengubah peran roles/${email}.level menjadi ${canonicalRole}`,
       });
-      setRolesList((prev) => prev.map((r) => (r.email === email ? { ...r, role: newRole } : r)));
-      setRoleUpdateMsg({ type: 'success', msg: `Berhasil mengubah role ${email}` });
+      setRolesList((prev) =>
+        prev.map((r) => (r.email === email ? { ...r, role: canonicalRole, rawLevel: canonicalRole, isNonCanonical: false } : r))
+      );
+      setRoleUpdateMsg({ type: 'success', msg: `Berhasil mengubah peran ${email} ke ${canonicalRole}` });
       setTimeout(() => setRoleUpdateMsg(null), 3000);
     } catch (e: any) {
-      setRoleUpdateMsg({ type: 'error', msg: e.message || 'Gagal mengubah role' });
+      setRoleUpdateMsg({ type: 'error', msg: e.message || 'Gagal mengubah peran' });
     }
   };
 
@@ -1022,8 +1036,15 @@ export default function SettingsModals({
                     <p className="text-[10px] text-text-low">Belum ada data akses lain.</p>
                   ) : (
                     rolesList.map((item, idx) => (
-                      <div key={idx} className="flex items-center justify-between p-2 bg-bg-0/60 border border-border-subtle rounded-xl">
-                        <span className="text-[10px] font-mono text-text-mid">{item.email}</span>
+                      <div key={idx} className="flex items-center justify-between gap-2 p-2 bg-bg-0/60 border border-border-subtle rounded-xl">
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[10px] font-mono text-text-mid truncate block">{item.email}</span>
+                          {item.isNonCanonical && (
+                            <span className="inline-flex items-center gap-1 mt-0.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-neon-amber/15 text-neon-amber border border-neon-amber/35">
+                              Non-Kanonik: &ldquo;{item.rawLevel}&rdquo;
+                            </span>
+                          )}
+                        </div>
                         <select
                           className="text-[10px] font-bold uppercase px-2 py-1"
                           value={item.role}

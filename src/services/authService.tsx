@@ -20,10 +20,11 @@ import {
 import { doc, getDoc, setDoc, updateDoc, serverTimestamp } from 'firebase/firestore';
 import { auth, db } from '../utils/firebaseAuth';
 import { UserProfile } from '../types';
-import { canWrite } from './permissionService';
+import { canWrite, effectiveRole as computeEffectiveRole } from './permissionService';
 import { auditService } from './auditService';
 import { normalizeRole } from '../utils/roles';
 import { clearAllUserCaches } from '../utils/googleSync';
+import { setAuthRoleDiagnostics, clearAuthRoleDiagnostics } from '../utils/errorHandler';
 
 export interface RegisterUserData {
   fullName: string;
@@ -111,6 +112,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (!firebaseUser.emailVerified) {
+        setAuthRoleDiagnostics({
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || null,
+          emailVerified: false,
+          rawRolesLevel: null,
+          rawUsersRole: null,
+          effectiveRole: 'Viewer',
+        });
         setProfile(null);
         setIsNewUser(false);
         setAuthError(null);
@@ -128,13 +137,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (userDoc.exists()) {
         const data = userDoc.data() as any;
         
-        let effectiveUserRole = data.role;
+        const rawUsersRole: string | null = typeof data.role === 'string'
+          ? data.role
+          : (data.role != null ? String(data.role) : null);
+        let rawRolesLevel: string | null = null;
+        let effectiveUserRole: unknown = rawUsersRole;
         const email = firebaseUser.email || data.email;
         if (email) {
           try {
             const roleDoc = await getDoc(doc(db, 'roles', email));
-            if (roleDoc.exists() && roleDoc.data()?.level) {
-              effectiveUserRole = roleDoc.data().level;
+            if (roleDoc.exists()) {
+              const levelVal = roleDoc.data()?.level;
+              rawRolesLevel = typeof levelVal === 'string'
+                ? levelVal
+                : (levelVal != null ? String(levelVal) : null);
+              if (typeof levelVal === 'string' && levelVal.trim().length > 0) {
+                effectiveUserRole = levelVal;
+              }
             }
           } catch {
             // non-fatal, fallback to data.role
@@ -173,6 +192,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           createdAt: createdAtStr,
           updatedAt: updatedAtStr
         };
+
+        setAuthRoleDiagnostics({
+          uid: firebaseUser.uid,
+          email: email || null,
+          emailVerified: Boolean(firebaseUser.emailVerified),
+          rawRolesLevel,
+          rawUsersRole,
+          effectiveRole: computeEffectiveRole(updatedProfile),
+        });
         
         setProfile(updatedProfile);
         setIsNewUser(false);
@@ -225,6 +253,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           createdAt: new Date().toISOString(),
           updatedAt: new Date().toISOString()
         };
+
+        setAuthRoleDiagnostics({
+          uid: firebaseUser.uid,
+          email: firebaseUser.email || null,
+          emailVerified: Boolean(firebaseUser.emailVerified),
+          rawRolesLevel: null,
+          rawUsersRole: 'Viewer',
+          effectiveRole: 'Viewer',
+        });
 
         setProfile(defaultProfileState);
         setIsNewUser(false);
@@ -297,6 +334,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           if (lastUidRef.current) {
             clearAllUserCaches();
           }
+          clearAuthRoleDiagnostics();
           lastUidRef.current = null;
           if (isMounted) {
             setUser(null);
@@ -593,6 +631,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       clearAllUserCaches();
+      clearAuthRoleDiagnostics();
 
       await firebaseSignOut(auth);
       setUser(null);

@@ -88,4 +88,33 @@ describe('Keamanan Firestore Rules Revisi 06 — Invarian Statis & Aturan Akses 
     const regBlock = extractBlock('match /regulatory/{regId}', '// Incidents');
     assert.ok(regBlock.includes('isActiveMember() && isSuperintendent() && vRegulatory()'));
   });
+
+  it('11. Resolusi peran Firestore Rules konsisten dengan klien melalui canonicalRole(), fallback aman, dan roleRank()', () => {
+    const getRoleFn = extractBlock('function getUserRole()', 'function canonicalRole(');
+    assert.ok(getRoleFn.includes(".get('level', null)"), 'Harus memakai .get(level, null) agar tidak error saat field level kosong');
+    assert.ok(getRoleFn.includes(".get('role', 'Viewer')"), 'Harus fallback ke users/{uid}.get(role, Viewer)');
+    assert.ok(getRoleFn.includes('canonicalRole('));
+
+    const canonFn = extractBlock('function canonicalRole(raw)', 'function roleRank()');
+    assert.ok(canonFn.includes('raw.trim().lower()'));
+    assert.ok(canonFn.includes("'environment superintendent': 'Environment Superintendent'"));
+    assert.ok(canonFn.includes("'superintendent': 'Environment Superintendent'"));
+    assert.ok(canonFn.includes("'supervisor': 'Foreman'"));
+    assert.ok(canonFn.includes(".get(trimmed, 'Viewer')"));
+
+    const rankFn = extractBlock('function roleRank()', 'function isBreakGlassAdmin()');
+    assert.ok(rankFn.includes("'Foreman': 2.5"));
+    assert.ok(rankFn.includes("'Environment Superintendent': 3"));
+    assert.ok(rankFn.includes("'Admin': 5"));
+
+    const rolePredicates = extractBlock('function isAdmin()', '// --- DOMAIN VALIDATORS ---');
+    assert.ok(rolePredicates.includes('isBreakGlassAdmin()'));
+    assert.ok(rolePredicates.includes('roleRank() >= 4'));
+    assert.ok(rolePredicates.includes('roleRank() >= 5'));
+    assert.ok(rolePredicates.includes('roleRank() >= 3'));
+    assert.ok(rolePredicates.includes('roleRank() >= 2.5'));
+    assert.ok(rolePredicates.includes('roleRank() >= 2'));
+    assert.ok(rolePredicates.includes('roleRank() >= 1'));
+  });
 });
+

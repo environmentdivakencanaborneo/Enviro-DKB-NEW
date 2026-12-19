@@ -13,7 +13,8 @@ import {
   where, 
   runTransaction, 
   serverTimestamp, 
-  updateDoc 
+  updateDoc,
+  writeBatch
 } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../utils/firebaseAuth';
 import { 
@@ -236,7 +237,8 @@ export const evidenceService = {
     const userEmail = auth.currentUser?.email || reviewedSignature.email;
 
     try {
-      await updateDoc(reportRef, cleanFirestoreData({
+      const batch = writeBatch(db);
+      batch.update(reportRef, cleanFirestoreData({
         'signatures.reviewed': reviewedSignature,
         status: 'Diperiksa',
         updatedAt: serverTimestamp(),
@@ -244,10 +246,11 @@ export const evidenceService = {
       }));
 
       if (report.verifyToken) {
-        await updateDoc(doc(db, 'evidence_verify', report.verifyToken), cleanFirestoreData({
+        batch.update(doc(db, 'evidence_verify', report.verifyToken), cleanFirestoreData({
           status: 'Diperiksa',
         }));
       }
+      await batch.commit();
 
       await auditService.createLog({
         collection: 'evidence_reports',
@@ -332,8 +335,10 @@ export const evidenceService = {
     };
 
     try {
-      await setDoc(reportRef, cleanFirestoreData(newReport));
-      await setDoc(verifyRef, cleanFirestoreData(publicVerification));
+      const batch = writeBatch(db);
+      batch.set(reportRef, cleanFirestoreData(newReport));
+      batch.set(verifyRef, cleanFirestoreData(publicVerification));
+      await batch.commit();
 
       await auditService.createLog({
         collection: 'evidence_reports',
@@ -376,7 +381,8 @@ export const evidenceService = {
     const userEmail = auth.currentUser?.email || approvedSignature.email;
 
     try {
-      await updateDoc(reportRef, cleanFirestoreData({
+      const batch = writeBatch(db);
+      batch.update(reportRef, cleanFirestoreData({
         'signatures.approved': approvedSignature,
         status: 'Disetujui',
         updatedAt: serverTimestamp(),
@@ -384,10 +390,11 @@ export const evidenceService = {
       }));
 
       if (report.verifyToken) {
-        await updateDoc(doc(db, 'evidence_verify', report.verifyToken), cleanFirestoreData({
+        batch.update(doc(db, 'evidence_verify', report.verifyToken), cleanFirestoreData({
           status: 'Disetujui',
         }));
       }
+      await batch.commit();
 
       await auditService.createLog({
         collection: 'evidence_reports',
@@ -438,7 +445,8 @@ export const evidenceService = {
     const newHistory = [...(oldReport.revisionHistory || []), revisionItem];
 
     try {
-      await updateDoc(reportRef, cleanFirestoreData({
+      const batch = writeBatch(db);
+      batch.update(reportRef, cleanFirestoreData({
         revision: nextRevision,
         snapshot: newSnapshot,
         snapshotHash: newHash,
@@ -452,12 +460,13 @@ export const evidenceService = {
       }));
 
       if (oldReport.verifyToken) {
-        await updateDoc(doc(db, 'evidence_verify', oldReport.verifyToken), cleanFirestoreData({
+        batch.update(doc(db, 'evidence_verify', oldReport.verifyToken), cleanFirestoreData({
           status: 'Disiapkan',
           overall: newSnapshot.overall,
           hashPrefix: newHash.slice(0, 12),
         }));
       }
+      await batch.commit();
 
       await auditService.createLog({
         collection: 'evidence_reports',
@@ -494,7 +503,8 @@ export const evidenceService = {
     const userEmail = auth.currentUser?.email || 'admin';
 
     try {
-      await updateDoc(reportRef, cleanFirestoreData({
+      const batch = writeBatch(db);
+      batch.update(reportRef, cleanFirestoreData({
         status: 'Dibatalkan',
         cancellationReason: cancellationReason.trim(),
         updatedAt: serverTimestamp(),
@@ -502,10 +512,11 @@ export const evidenceService = {
       }));
 
       if (report.verifyToken) {
-        await updateDoc(doc(db, 'evidence_verify', report.verifyToken), cleanFirestoreData({
+        batch.update(doc(db, 'evidence_verify', report.verifyToken), cleanFirestoreData({
           status: 'Dibatalkan',
         }));
       }
+      await batch.commit();
 
       await auditService.createLog({
         collection: 'evidence_reports',

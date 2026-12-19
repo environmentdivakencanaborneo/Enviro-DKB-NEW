@@ -1,7 +1,7 @@
-# Laporan Pengujian & Verifikasi Audit — DEM (Diva Enviro Monitor) v3.1.0
+# Laporan Pengujian & Verifikasi Audit — DEM (Diva Enviro Monitor) v3.1.1
 
-**Tanggal Pengujian:** 2026-11-15  
-**Lingkup:** Remediasi Audit Menyeluruh (P0, P1, P2) & Pengujian Otomatis Section 7 (A–E)  
+**Tanggal Pengujian:** 2026-12-19 (pembaruan dari audit 2026-11-15)  
+**Lingkup:** Sinkronisasi Resolusi Peran (`firestore.rules`), Normalisasi Peran, Atomisitas Batch, Diagnostik Error & Uji Emulator Skenario A–K  
 **Perusahaan:** PT Diva Kencana Borneo (PT DKB)
 
 ---
@@ -10,12 +10,12 @@
 
 | Pemeriksaan | Perintah / Mekanisme | Status | Hasil & Catatan |
 | :--- | :--- | :--- | :--- |
-| **TypeScript Check** | `npx tsc --noEmit` | **LULUS** | 0 error pada seluruh berkas `/src/**` dan `/tests/**`. |
+| **TypeScript Check** | `npx tsc --noEmit` | **LULUS** | 0 error pada seluruh berkas `/src/**` dan `/tests/**` (termasuk `tests/firestoreRules.emulator.test.ts`). |
 | **Lint Check** | `npm run lint` (`tsc --noEmit`) | **LULUS** | Skrip lint proyek menjalankan `tsc --noEmit` (0 error). ESLint terpisah tidak terpasang di `package.json`. |
-| **Production Build** | `npm run build` (`vite build && esbuild server.ts`) | **LULUS** | 2.984 modul tertransformasi (21,46 detik), `dist/server.cjs` 3,0 kB. Chunk inti `index-Dzr8hfw8.js` = **1.324,91 kB** (gzip **319,08 kB**); vendor lazy terpisah: `exceljs` (939,77 kB), `firebase` (700,81 kB), `recharts` (463,68 kB). |
-| **Unit & Integration Tests** | `npx tsx --test tests/*.test.ts` | **LULUS (36/36)** | 6 suite pengujian (`waterQuality`, `firestoreRules`, `wasteB3`, `ghg`, `backupCrypto`, `regulatoryAndValidation`), **36 test case lulus, 0 gagal** (4,14 detik). |
-| **Deploy `firestore.rules`** | `DeployRules` RPC (`service: fax`) | **SELESAI** | Berhasil men-deploy `firestore.rules` Revisi 06 tanpa error (`{}`). |
-| **Firestore Emulator Runtime** | `firebase emulators:exec` | **TIDAK DAPAT DIJALANKAN DI CONTAINER** | Binary `java` (JDK/JRE) tidak tersedia pada lingkungan container sandbox (`java: not found`). Pengujian keamanan Firestore digantikan oleh verifikasi invarian statis (`tests/firestoreRules.test.ts` — 5/5 lulus) dan memerlukan uji emulator pada mesin dengan JDK terpasang. |
+| **Production Build** | `npm run build` (`vite build && esbuild server.ts`) | **LULUS** | Seluruh modul klien & bundle server `dist/server.cjs` terkompilasi tanpa error. |
+| **Unit & Integration Tests** | `npx tsx --test tests/*.test.ts` (non-emulator) | **LULUS (37/37)** | 6 suite pengujian (`waterQuality`, `firestoreRules` 6/6, `wasteB3`, `ghg`, `backupCrypto`, `regulatoryAndValidation`), **37 test case lulus, 0 gagal**. |
+| **Deploy `firestore.rules`** | `DeployRules` RPC (`service: fax`) | **SELESAI** | Berhasil mengkompilasi & men-deploy `firestore.rules` (dengan `canonicalRole`, `.get('level', null)`, dan `roleRank()`) ke project `dkb-emms` (`{}`). |
+| **Firestore Emulator Runtime** | `npm run test:rules` (`firebase emulators:exec --only firestore "npx tsx --test tests/firestoreRules.emulator.test.ts"`) | **BELUM DAPAT DIJALANKAN DI CONTAINER (BUTUH JAVA)** | Suite `tests/firestoreRules.emulator.test.ts` (Skenario A–K + `wastewater_photos`, `audit_logs`, `surfacewater`, `waste_b3`) sudah dibuat & lulus `tsc --noEmit`, tetapi eksekusi emulator gagal di sandbox ini karena Java tidak tersedia (`Error: Could not spawn java -version`). Wajib dijalankan di lingkungan lokal / CI dengan JDK 17+. |
 
 ---
 

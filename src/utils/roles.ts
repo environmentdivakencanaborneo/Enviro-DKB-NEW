@@ -68,3 +68,25 @@ export function normalizeRole(raw: unknown): Role {
 export function atLeast(role: Role, minimum: Role): boolean {
   return (ROLE_RANK[role] ?? 0) >= (ROLE_RANK[minimum] ?? 0);
 }
+
+/**
+ * Memeriksa apakah string peran sama persis (case-sensitive, tanpa spasi berlebih)
+ * dengan salah satu nilai kanonik pada konstanta ROLES.
+ */
+export function isCanonicalRole(raw: unknown): raw is Role {
+  return typeof raw === 'string' && (ROLES as readonly string[]).includes(raw);
+}
+
+/**
+ * Memvalidasi bahwa nilai peran yang akan ditulis ke Firestore berasal dari konstanta ROLES.
+ * Menolak input bebas atau nilai yang tidak termasuk ROLES.
+ */
+export function assertCanonicalRole(raw: unknown): Role {
+  if (!isCanonicalRole(raw)) {
+    throw new Error(
+      `Nilai peran "${typeof raw === 'string' ? raw : String(raw ?? '')}" tidak valid. Pilih salah satu dari konstanta ROLES kanonik.`
+    );
+  }
+  return raw;
+}
+

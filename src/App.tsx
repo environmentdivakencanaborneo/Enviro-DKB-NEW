@@ -63,7 +63,7 @@ const ReclamationGuaranteeView = lazy(() => import('./components/ReclamationGuar
 const StandardsMasterView = lazy(() => import('./components/StandardsMasterView'));
 
 import { useAuth } from './services/authService';
-import { canAccessModule, isAdmin, isSuperintendent, canDelete, isActiveApproved } from './services/permissionService';
+import { canAccessModule, isAdmin, isSuperintendent, canDelete, isActiveApproved, effectiveRole } from './services/permissionService';
 import { useFirestoreData } from './hooks/useFirestoreData';
 import { handleGlobalError } from './utils/errorHandler';
 import { 
@@ -299,12 +299,13 @@ export default function App() {
     };
   }, []);
 
-  // Auto-dismiss toast
+  // Auto-dismiss toast (durasi lebih panjang untuk pesan diagnostik error)
   useEffect(() => {
     if (toast) {
+      const durationMs = toast.type === 'error' ? 9000 : 5000;
       const timer = setTimeout(() => {
         setToast(null);
-      }, 5000);
+      }, durationMs);
       return () => clearTimeout(timer);
     }
   }, [toast]);
@@ -354,6 +355,14 @@ export default function App() {
     lastSynced: backupStatus.lastSynced || new Date().toISOString()
   };
 
+  const reportModuleError = (e: any, moduleLabel: string) => {
+    return handleGlobalError(e, moduleLabel, {
+      module: moduleLabel,
+      email: profile?.email || user?.email || null,
+      effectiveRole: effectiveRole(profile),
+    });
+  };
+
   // MUTATIONAL ACTIONS WRAPPED IN SECURITY POLICY INTERCEPTORS
   const handleAddWastewater = async (item: any, photo?: any) => {
     if (!hasWriteAuthority) {
@@ -363,7 +372,7 @@ export default function App() {
     try {
       await waterQualityService.add(item, photo);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Data Air Limbah");
+      reportModuleError(e, "Air Limbah (Tambah Data)");
       throw e;
     }
   };
@@ -375,7 +384,7 @@ export default function App() {
     try {
       await waterQualityService.update(id, item, photo);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Data Air Limbah");
+      reportModuleError(e, "Air Limbah (Ubah Data)");
       throw e;
     }
   };
@@ -387,7 +396,7 @@ export default function App() {
     try {
       await waterQualityService.delete(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Data Air Limbah");
+      reportModuleError(e, "Air Limbah (Hapus Data)");
     }
   };
 
@@ -399,7 +408,7 @@ export default function App() {
     try {
       await surfaceWaterService.add(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Data Air Permukaan");
+      reportModuleError(e, "Tambah Data Air Permukaan");
     }
   };
   const handleUpdateSurfaceWater = async (id: string, item: any) => {
@@ -410,7 +419,7 @@ export default function App() {
     try {
       await surfaceWaterService.update(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Data Air Permukaan");
+      reportModuleError(e, "Ubah Data Air Permukaan");
     }
   };
   const handleDeleteSurfaceWater = async (id: string) => {
@@ -421,7 +430,7 @@ export default function App() {
     try {
       await surfaceWaterService.delete(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Data Air Permukaan");
+      reportModuleError(e, "Hapus Data Air Permukaan");
     }
   };
 
@@ -433,7 +442,7 @@ export default function App() {
     try {
       await rainfallService.add(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Data Curah Hujan");
+      reportModuleError(e, "Tambah Data Curah Hujan");
     }
   };
   const handleUpdateRainfall = async (id: string, item: any) => {
@@ -444,7 +453,7 @@ export default function App() {
     try {
       await rainfallService.update(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Data Curah Hujan");
+      reportModuleError(e, "Ubah Data Curah Hujan");
     }
   };
   const handleDeleteRainfall = async (id: string) => {
@@ -455,7 +464,7 @@ export default function App() {
     try {
       await rainfallService.delete(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Catatan Curah Hujan");
+      reportModuleError(e, "Hapus Catatan Curah Hujan");
     }
   };
 
@@ -467,7 +476,7 @@ export default function App() {
     try {
       await nurseryStockOutService.add(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Transaksi Bibit Keluar");
+      reportModuleError(e, "Tambah Transaksi Bibit Keluar");
     }
   };
   const handleUpdateNurseryStockOut = async (id: string, item: any) => {
@@ -478,7 +487,7 @@ export default function App() {
     try {
       await nurseryStockOutService.update(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Transaksi Bibit Keluar");
+      reportModuleError(e, "Ubah Transaksi Bibit Keluar");
     }
   };
 
@@ -490,7 +499,7 @@ export default function App() {
     try {
       await nurseryStockOutService.delete(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Transaksi Bibit Keluar");
+      reportModuleError(e, "Hapus Transaksi Bibit Keluar");
     }
   };
 
@@ -502,7 +511,7 @@ export default function App() {
     try {
       await nurseryService.add(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Data Nursery");
+      reportModuleError(e, "Tambah Data Nursery");
     }
   };
   const handleUpdateNursery = async (id: string, item: any) => {
@@ -513,7 +522,7 @@ export default function App() {
     try {
       await nurseryService.update(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Data Nursery");
+      reportModuleError(e, "Ubah Data Nursery");
     }
   };
   const handleDeleteNursery = async (id: string) => {
@@ -524,7 +533,7 @@ export default function App() {
     try {
       await nurseryService.delete(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Catatan Nursery");
+      reportModuleError(e, "Hapus Catatan Nursery");
     }
   };
 
@@ -536,7 +545,7 @@ export default function App() {
     try {
       await reclamationService.addPlan(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Rencana Reklamasi");
+      reportModuleError(e, "Tambah Rencana Reklamasi");
       throw e;
     }
   };
@@ -548,7 +557,7 @@ export default function App() {
     try {
       await reclamationService.updatePlan(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Rencana Reklamasi");
+      reportModuleError(e, "Ubah Rencana Reklamasi");
       throw e;
     }
   };
@@ -560,7 +569,7 @@ export default function App() {
     try {
       await reclamationService.deletePlan(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Rencana Reklamasi");
+      reportModuleError(e, "Hapus Rencana Reklamasi");
       throw e;
     }
   };
@@ -573,7 +582,7 @@ export default function App() {
     try {
       await reclamationService.addGuarantee(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Jaminan Reklamasi");
+      reportModuleError(e, "Tambah Jaminan Reklamasi");
       throw e;
     }
   };
@@ -585,7 +594,7 @@ export default function App() {
     try {
       await reclamationService.updateGuarantee(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Jaminan Reklamasi");
+      reportModuleError(e, "Ubah Jaminan Reklamasi");
       throw e;
     }
   };
@@ -597,7 +606,7 @@ export default function App() {
     try {
       await reclamationService.deleteGuarantee(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Jaminan Reklamasi");
+      reportModuleError(e, "Hapus Jaminan Reklamasi");
       throw e;
     }
   };
@@ -610,7 +619,7 @@ export default function App() {
     try {
       await wasteB3Service.addIn(item);
     } catch (e: any) {
-      handleGlobalError(e, "Log Masuk Limbah B3");
+      reportModuleError(e, "Log Masuk Limbah B3");
       throw e;
     }
   };
@@ -622,7 +631,7 @@ export default function App() {
     try {
       await wasteB3Service.updateIn(id, item, reason);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Log Masuk Limbah B3");
+      reportModuleError(e, "Ubah Log Masuk Limbah B3");
       throw e;
     }
   };
@@ -634,7 +643,7 @@ export default function App() {
     try {
       await wasteB3Service.deleteIn(id, reason);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Log Masuk Limbah B3");
+      reportModuleError(e, "Hapus Log Masuk Limbah B3");
       throw e;
     }
   };
@@ -650,7 +659,7 @@ export default function App() {
     try {
       await wasteB3Service.addOut(item, options);
     } catch (e: any) {
-      handleGlobalError(e, "Log Keluar Limbah B3");
+      reportModuleError(e, "Log Keluar Limbah B3");
       throw e;
     }
   };
@@ -666,7 +675,7 @@ export default function App() {
     try {
       await wasteB3Service.updateOut(id, item, options);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Log Keluar Limbah B3");
+      reportModuleError(e, "Ubah Log Keluar Limbah B3");
       throw e;
     }
   };
@@ -678,7 +687,7 @@ export default function App() {
     try {
       await wasteB3Service.deleteOut(id, reason);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Log Keluar Limbah B3");
+      reportModuleError(e, "Hapus Log Keluar Limbah B3");
       throw e;
     }
   };
@@ -691,7 +700,7 @@ export default function App() {
     try {
       await documentService.addDoc(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Dokumen Lingkungan");
+      reportModuleError(e, "Tambah Dokumen Lingkungan");
     }
   };
   const handleUpdateDocument = async (id: string, item: any) => {
@@ -702,7 +711,7 @@ export default function App() {
     try {
       await documentService.updateDoc(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Dokumen Lingkungan");
+      reportModuleError(e, "Ubah Dokumen Lingkungan");
     }
   };
   const handleDeleteDocument = async (id: string) => {
@@ -713,7 +722,7 @@ export default function App() {
     try {
       await documentService.deleteDoc(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Dokumen Lingkungan");
+      reportModuleError(e, "Hapus Dokumen Lingkungan");
     }
   };
   const handleAddEvent = async (item: any) => {
@@ -724,7 +733,7 @@ export default function App() {
     try {
       await documentService.addEvent(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Agenda Kepatuhan");
+      reportModuleError(e, "Tambah Agenda Kepatuhan");
     }
   };
   const handleUpdateEventStatus = async (id: string, data: any) => {
@@ -735,7 +744,7 @@ export default function App() {
     try {
       await documentService.updateEvent(id, data);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Agenda Kepatuhan");
+      reportModuleError(e, "Ubah Agenda Kepatuhan");
     }
   };
   const handleDeleteEvent = async (id: string) => {
@@ -746,7 +755,7 @@ export default function App() {
     try {
       await documentService.deleteEvent(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Agenda Kepatuhan");
+      reportModuleError(e, "Hapus Agenda Kepatuhan");
     }
   };
 
@@ -758,7 +767,7 @@ export default function App() {
     try {
       await environmentalCostService.add(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Catatan Biaya");
+      reportModuleError(e, "Tambah Catatan Biaya");
     }
   };
   const handleUpdateCost = async (id: string, item: any) => {
@@ -769,7 +778,7 @@ export default function App() {
     try {
       await environmentalCostService.update(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Catatan Biaya Lingkungan");
+      reportModuleError(e, "Ubah Catatan Biaya Lingkungan");
     }
   };
   const handleDeleteCost = async (id: string) => {
@@ -780,7 +789,7 @@ export default function App() {
     try {
       await environmentalCostService.delete(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Catatan Biaya Lingkungan");
+      reportModuleError(e, "Hapus Catatan Biaya Lingkungan");
     }
   };
 
@@ -792,7 +801,7 @@ export default function App() {
     try {
       await solidWasteService.add(item);
     } catch (e: any) {
-      handleGlobalError(e, "Tambah Data Pengolahan Sampah");
+      reportModuleError(e, "Tambah Data Pengolahan Sampah");
     }
   };
   const handleUpdateSolidWaste = async (id: string, item: any) => {
@@ -803,7 +812,7 @@ export default function App() {
     try {
       await solidWasteService.update(id, item);
     } catch (e: any) {
-      handleGlobalError(e, "Ubah Data Pengolahan Sampah");
+      reportModuleError(e, "Ubah Data Pengolahan Sampah");
     }
   };
   const handleDeleteSolidWaste = async (id: string) => {
@@ -814,7 +823,7 @@ export default function App() {
     try {
       await solidWasteService.delete(id);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Data Pengolahan Sampah");
+      reportModuleError(e, "Hapus Data Pengolahan Sampah");
     }
   };
 
@@ -822,21 +831,21 @@ export default function App() {
     try {
       await notificationService.markAsRead(id, user?.email || undefined);
     } catch (e: any) {
-      handleGlobalError(e, "Tandai Notifikasi Dibaca");
+      reportModuleError(e, "Tandai Notifikasi Dibaca");
     }
   };
   const handleNotificationMarkAllRead = async () => {
     try {
       await notificationService.markAllAsRead(alerts, user?.email || undefined);
     } catch (e: any) {
-      handleGlobalError(e, "Tandai Semua Notifikasi Dibaca");
+      reportModuleError(e, "Tandai Semua Notifikasi Dibaca");
     }
   };
   const handleNotificationClearAll = async () => {
     try {
       await notificationService.clearAll(alerts, user?.email || undefined);
     } catch (e: any) {
-      handleGlobalError(e, "Hapus Semua Notifikasi");
+      reportModuleError(e, "Hapus Semua Notifikasi");
     }
   };
 

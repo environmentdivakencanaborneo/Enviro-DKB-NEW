@@ -15,6 +15,7 @@ import {
   onSnapshot,
   updateDoc,
   where,
+  writeBatch,
   serverTimestamp
 } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../utils/firebaseAuth';
@@ -273,9 +274,10 @@ export const waterQualityService = {
       handleValidationError(parseResult.error);
     }
 
-    await setDoc(doc(db, 'wastewater', id), stripUndefined({ ...newItem, ...trailCreate() }));
+    const batch = writeBatch(db);
+    batch.set(doc(db, 'wastewater', id), stripUndefined({ ...newItem, ...trailCreate() }));
 
-    // Store sampling photo separately in 'wastewater_photos'
+    // Simpan foto sampling secara atomik pada batch yang sama
     if (photo && photo.dataUrl) {
       const photoDoc: WastewaterPhoto = {
         id,
@@ -289,8 +291,10 @@ export const waterQualityService = {
         createdBy: auth.currentUser?.email || item.officer,
         createdAt: serverTimestamp(),
       };
-      await setDoc(doc(db, 'wastewater_photos', id), photoDoc);
+      batch.set(doc(db, 'wastewater_photos', id), photoDoc);
     }
+
+    await batch.commit();
 
     // Audit Log
     await auditService.createLog({
@@ -330,14 +334,12 @@ export const waterQualityService = {
     }
     const oldData = snap.data() as WastewaterData;
 
-    await deleteDoc(docRef);
-
-    // Delete photo from separate collection if exists
-    try {
-      await deleteDoc(doc(db, 'wastewater_photos', id));
-    } catch {
-      // ignore if photo document does not exist
+    const batch = writeBatch(db);
+    batch.delete(docRef);
+    if (oldData.hasPhoto) {
+      batch.delete(doc(db, 'wastewater_photos', id));
     }
+    await batch.commit();
 
     // Update offline cache
     const docs = getOfflineCache<WastewaterData[]>('wastewater', []);
@@ -390,26 +392,8 @@ export const waterQualityService = {
     let hasPhoto = oldData.hasPhoto ?? false;
     if (photo !== undefined) {
       if (photo === null) {
-        try {
-          await deleteDoc(doc(db, 'wastewater_photos', id));
-        } catch {
-          // ignore
-        }
         hasPhoto = false;
       } else if (photo.dataUrl) {
-        const photoDoc: WastewaterPhoto = {
-          id,
-          wastewaterId: id,
-          dataUrl: photo.dataUrl,
-          mimeType: 'image/jpeg',
-          width: photo.width,
-          height: photo.height,
-          sizeBytes: photo.sizeBytes,
-          takenAt: photo.takenAt || `${targetDate} ${item.sampleTime || oldData.sampleTime || '08:00'}`,
-          createdBy: auth.currentUser?.email || item.officer || oldData.officer,
-          createdAt: serverTimestamp(),
-        };
-        await setDoc(doc(db, 'wastewater_photos', id), photoDoc);
         hasPhoto = true;
       }
     }
@@ -441,7 +425,33 @@ export const waterQualityService = {
       handleValidationError(parseResult.error);
     }
 
-    await updateDoc(docRef, stripUndefined({ ...updatedItem, ...trailUpdate() }));
+    const batch = writeBatch(db);
+    batch.update(docRef, stripUndefined({ ...updatedItem, ...trailUpdate() }));
+
+    if (photo !== undefined) {
+      const photoRef = doc(db, 'wastewater_photos', id);
+      if (photo === null) {
+        if (oldData.hasPhoto) {
+          batch.delete(photoRef);
+        }
+      } else if (photo.dataUrl) {
+        const photoDoc: WastewaterPhoto = {
+          id,
+          wastewaterId: id,
+          dataUrl: photo.dataUrl,
+          mimeType: 'image/jpeg',
+          width: photo.width,
+          height: photo.height,
+          sizeBytes: photo.sizeBytes,
+          takenAt: photo.takenAt || `${targetDate} ${item.sampleTime || oldData.sampleTime || '08:00'}`,
+          createdBy: auth.currentUser?.email || item.officer || oldData.officer,
+          createdAt: serverTimestamp(),
+        };
+        batch.set(photoRef, photoDoc);
+      }
+    }
+
+    await batch.commit();
 
     // Update offline cache
     const docs = getOfflineCache<WastewaterData[]>('wastewater', []);

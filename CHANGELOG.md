@@ -1,6 +1,28 @@
 # Changelog — DEM (Diva Enviro Monitor)
 
-Seluruh perubahan utama hingga versi **3.1.0 (Remediasi Audit Menyeluruh P0/P1/P2)** pada proyek **DEM — Diva Enviro Monitor** (PT Diva Kencana Borneo).
+Seluruh perubahan utama hingga versi **3.1.1 (Sinkronisasi Resolusi Peran, Atomisitas Batch & Diagnostik Error)** pada proyek **DEM — Diva Enviro Monitor** (PT Diva Kencana Borneo).
+
+---
+
+## [3.1.1] — 2026-12-19 (Perbaikan Sinkronisasi Peran, Atomisitas Simpan & Diagnostik Error)
+
+### 1. Sinkronisasi Resolusi Peran Client ↔ Firestore Rules (`firestore.rules`, `src/services/authService.tsx`)
+- Menambahkan fungsi `canonicalRole(raw)` di `firestore.rules` (trim spasi, `.lower()`, pemetaan alias legacy `super admin`, `env manager`, `manager`, `superintendent`, `supervisor`) agar identik dengan `normalizeRole()` di `src/utils/roles.ts`.
+- Menulis ulang `getUserRole()` agar membaca `/roles/{email}` satu kali memakai `.get('level', null)` dan fallback aman ke `/users/{uid}.get('role', 'Viewer')` bila `level` null/kosong/spasi saja (menghilangkan error runtime `Property level is undefined`).
+- Menambahkan `roleRank()` (`Viewer: 0`, `Auditor: 1`, `Operator: 2`, `Foreman: 2.5`, `Environment Superintendent: 3`, `Environment Manager: 4`, `Admin: 5`) pada `isAdmin()`, `isStrictAdmin()`, `isSuperintendent()`, `isForeman()`, `isOperator()`, dan `isAuditor()` sehingga `getUserRole()` tidak dipanggil berulang bertingkat, sambil mempertahankan `isBreakGlassAdmin()`, `isVerifiedUser()`, `isApprovedUser()`, validator domain, anti-*self-escalation*, `audit_logs` immutable, dan `evidence_verify`.
+- Menyelaraskan fallback `roles/{email}.level` pada `fetchUserProfile()` di `src/services/authService.tsx` untuk mengabaikan string spasi kosong.
+
+### 2. Normalisasi Data Peran & Validasi Penulisan Kanonik (`src/utils/roles.ts`, `src/utils/migrations.ts`, `src/components/AdminManagementView.tsx`, `src/components/SettingsModals.tsx`)
+- Menambahkan `isCanonicalRole()` dan `assertCanonicalRole()` agar seluruh penulisan ke koleksi `roles` dan `users.role` terkunci pada nilai konstanta `ROLES`.
+- Menambahkan tabel penetapan peran `/roles/{email}`, badge peringatan `Non-Kanonik` / `Tanpa Field level`, serta tombol **"Normalisasi Data Peran"** khusus Admin di `AdminManagementView` (tab *Role Management*) lengkap dengan laporan perubahan (`email: nilai lama → nilai baru`) dan pencatatan `audit_logs` (`action: 'role_change'`).
+
+### 3. Atomisitas Simpan Data & Lampiran (`src/services/dbService.ts`, `src/services/evidenceService.ts`)
+- Mengubah `waterQualityService.add`, `waterQualityService.update`, dan `waterQualityService.delete` memakai `writeBatch(db)` sehingga penulisan/pembaruan `wastewater` dan `wastewater_photos` berkomit secara atomik sebelum pencatatan `audit_logs` & `notifications`.
+- Mengubah `evidenceService.ts` (`signReviewed`, `publishMonthlyEvidence`, `signApproved`, `publishRevision`, `cancelReport`) untuk menuliskan `evidence_reports` dan `evidence_verify` dalam satu `writeBatch(db)`.
+
+### 4. Diagnostik Error `permission-denied` & Pengujian Rules (`src/utils/errorHandler.ts`, `src/utils/firebaseAuth.ts`, `src/App.tsx`, `tests/firestoreRules.emulator.test.ts`)
+- Pada error `permission-denied`, toast kini menampilkan modul, email akun, peran efektif klien, dan saran *"Minta Admin memeriksa roles/{email}.level"*, serta mencatat detail aman (`uid`, `email`, `emailVerified`, `rawRolesLevel`, `rawUsersRole`) via `logger`.
+- Menambahkan suite pengujian runtime emulator `tests/firestoreRules.emulator.test.ts` (Skenario A–K + `wastewater_photos`, `audit_logs`, `surfacewater`, `waste_b3`) serta skrip `npm run test:rules` dan `firebase.json`.
 
 ---
 
