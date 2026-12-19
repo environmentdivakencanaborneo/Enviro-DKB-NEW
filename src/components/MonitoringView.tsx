@@ -4,7 +4,7 @@
  */
 
 import React, { useState, useEffect, useMemo } from 'react';
-import Modal from './Modal';
+import ModalPortal from './ModalPortal';
 import {
   WastewaterData,
   SurfaceWaterData,
@@ -19,27 +19,33 @@ import {
   Plus, 
   Search, 
   Trash2, 
+  ExternalLink, 
   CheckCircle, 
   AlertTriangle, 
+  XCircle, 
   CloudRain, 
   Droplet, 
   Filter,
+  Eye,
   ArrowUpDown,
   Pencil,
   Calendar,
   Clock,
   Activity,
+  Award,
   ShieldAlert,
   Check,
   Camera,
   MapPin,
   X,
+  FileText,
   Loader2,
   Sliders
 } from 'lucide-react';
 import {
   resolveActiveStandards,
   evaluateSurfaceWaterParam,
+  WASTEWATER_BASIS_LABEL,
   SURFACE_WATER_BASIS_LABEL,
   DEFAULT_INTERNAL_THRESHOLDS,
 } from '../data/regulations';
@@ -47,10 +53,9 @@ import {
   evaluateSampleCompliance,
   formatLocaleNumberStrict,
   formatStandardLimitDisplay,
-  getLiveEvaluation,
   parseStrictNumber,
 } from '../utils/waterQualityEval';
-import { normalizeSampleTimeHHmm, todayLocalISO } from '../utils/dateUtils';
+import { todayLocalISO } from '../utils/dateUtils';
 import { wqLocationService } from '../services/wqLocationService';
 import { waterQualityService } from '../services/dbService';
 import { isSuperintendent, isAdmin } from '../services/permissionService';
@@ -91,13 +96,6 @@ interface MonitoringViewProps {
   onUpdateRainfall?: (id: string, item: any) => void;
   onDeleteRainfall: (id: string) => void;
   plans: ReclamationPlan[];
-  onLoadOlderWastewater?: () => void;
-  onLoadOlderSurfaceWater?: () => void;
-  onLoadOlderRainfall?: () => void;
-  hasMoreOlderWastewater?: boolean;
-  hasMoreOlderSurfaceWater?: boolean;
-  hasMoreOlderRainfall?: boolean;
-  isLoadingOlder?: boolean;
 }
 
 export default function MonitoringView({
@@ -117,14 +115,7 @@ export default function MonitoringView({
   onAddRainfall,
   onUpdateRainfall,
   onDeleteRainfall,
-  plans: _plans,
-  onLoadOlderWastewater,
-  onLoadOlderSurfaceWater,
-  onLoadOlderRainfall,
-  hasMoreOlderWastewater = true,
-  hasMoreOlderSurfaceWater = true,
-  hasMoreOlderRainfall = true,
-  isLoadingOlder = false,
+  plans
 }: MonitoringViewProps) {
   const [activeTab, setActiveTab] = useState<'water' | 'surfacewater' | 'rainfall' | 'erosion'>('water');
   const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; type: 'water' | 'surfacewater' | 'rain'; message: string } | null>(null);
@@ -165,7 +156,6 @@ export default function MonitoringView({
   const [wDate, setWDate] = useState(todayLocalISO());
   const [wSampleTime, setWSampleTime] = useState(getCurrentHHmm());
   const [wWeather, setWWeather] = useState<'Cerah' | 'Berawan' | 'Hujan Ringan' | 'Hujan Lebat'>('Cerah');
-  const [wLocationId, setWLocationId] = useState('');
   const [wLocationCode, setWLocationCode] = useState('KPL-01');
   const [wLoc, setWLoc] = useState('KPL Tambang Blok Utara (KPL-01)');
   const [wSource, setWSource] = useState('Settling Pond Outlet');
@@ -186,8 +176,6 @@ export default function MonitoringView({
   const [wMonitoringType, setWMonitoringType] = useState<'Harian' | 'Bulanan'>('Harian');
   const [wPhoto, setWPhoto] = useState<CompressedPhotoData | null>(null);
   const [isPhotoLoading, setIsPhotoLoading] = useState(false);
-  const [isWaterSubmitting, setIsWaterSubmitting] = useState(false);
-  const [waterFormError, setWaterFormError] = useState<string | null>(null);
 
   // Lazy Photo Preview Modal State
   const [photoPreviewItem, setPhotoPreviewItem] = useState<WastewaterData | null>(null);
@@ -197,11 +185,6 @@ export default function MonitoringView({
   // SURFACE WATER STATE
   const [editingSurfaceWaterId, setEditingSurfaceWaterId] = useState<string | null>(null);
   const [showSurfaceForm, setShowSurfaceForm] = useState(false);
-  const [isSurfaceSubmitting, setIsSurfaceSubmitting] = useState(false);
-  const [surfaceFormError, setSurfaceFormError] = useState<string | null>(null);
-  const [isRainSubmitting, setIsRainSubmitting] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
-  const [rainFormError, setRainFormError] = useState<string | null>(null);
   const [surfaceFilterLoc, setSurfaceFilterLoc] = useState('');
   const [surfaceFilterStatus, setSurfaceFilterStatus] = useState('');
   
@@ -219,39 +202,6 @@ export default function MonitoringView({
       setSwOfficer(defaultOfficer);
     }
   }, [defaultOfficer, wOfficer, swOfficer]);
-
-  // Keep selected water sampling point synced if master location code/name is edited
-  useEffect(() => {
-    if (locations.length === 0) return;
-    const matched =
-      (wLocationId ? locations.find((l) => l.id === wLocationId) : undefined) ||
-      locations.find((l) => l.code === wLocationCode);
-
-    if (!matched) {
-      if (editingWaterId) return;
-      const firstActive = locations.find((l) => l.isActive) || locations[0];
-      if (firstActive) {
-        setWLocationId(firstActive.id);
-        setWLocationCode(firstActive.code);
-        setWLoc(`${firstActive.name} (${firstActive.code})`);
-        setWSource(firstActive.defaultSource);
-      }
-      return;
-    }
-
-    if (wLocationId !== matched.id) {
-      setWLocationId(matched.id);
-    }
-    if (!editingWaterId) {
-      if (wLocationCode !== matched.code) {
-        setWLocationCode(matched.code);
-      }
-      const formatted = `${matched.name} (${matched.code})`;
-      if (wLoc !== formatted) {
-        setWLoc(formatted);
-      }
-    }
-  }, [locations, editingWaterId, wLocationId, wLocationCode, wLoc]);
 
   const [swPhStr, setSwPhStr] = useState('');
   const [swTssStr, setSwTssStr] = useState('');
@@ -408,50 +358,18 @@ export default function MonitoringView({
     [standards, internalThresholds, wDate, wLoc, wLocationCode, wPhNum, wTssNum, wDebitNum, wFeNum, wMnNum, wUnitMap]
   );
 
-  const normalizeHHmm = (raw?: string): string => normalizeSampleTimeHHmm(raw, '08:00');
-
-  // All Daily ('Harian') records on the same (date, locationCode)
-  const sameDayDailyRecords = useMemo(() => {
-    if (wMonitoringType !== 'Harian' || !wDate || !wLocationCode) return [];
-    return wastewater.filter((w) => {
+  // Duplicate check for Daily ('Harian'): (date, locationCode) must be unique
+  const isDuplicateDaily = useMemo(() => {
+    if (wMonitoringType !== 'Harian' || !wDate || !wLocationCode) return false;
+    return wastewater.some((w) => {
       if (editingWaterId && w.id === editingWaterId) return false;
       const type = w.monitoringType ?? 'Harian';
       if (type !== 'Harian') return false;
-      const match =
-        (w.locationCode && w.locationCode === wLocationCode) ||
-        (!w.locationCode &&
-          (w.location === wLocationCode || w.location.includes(`(${wLocationCode})`)));
+      const match = (w.locationCode && w.locationCode === wLocationCode) ||
+                    (!w.locationCode && w.location.includes(wLocationCode));
       return w.date === wDate && match;
     });
   }, [wMonitoringType, wDate, wLocationCode, wastewater, editingWaterId]);
-
-  // Exact duplicate check for Daily ('Harian'): (date, locationCode, sampleTime)
-  const duplicateDailyRecord = useMemo(() => {
-    if (sameDayDailyRecords.length === 0) return null;
-    const targetTime = normalizeHHmm(wSampleTime);
-    return (
-      sameDayDailyRecords.find((w) => normalizeHHmm(w.sampleTime) === targetTime) || null
-    );
-  }, [sameDayDailyRecords, wSampleTime]);
-
-  const isDuplicateDaily = Boolean(duplicateDailyRecord);
-
-  const getNextAvailableSampleTime = (baseTime: string): string => {
-    const usedTimes = new Set(sameDayDailyRecords.map((w) => normalizeHHmm(w.sampleTime)));
-    const normalized = normalizeHHmm(baseTime);
-    const match = normalized.match(/^([01]\d|2[0-3]):([0-5]\d)$/);
-    const totalMins = match ? Number(match[1]) * 60 + Number(match[2]) : 8 * 60;
-    for (let i = 1; i <= 1440; i += 1) {
-      const candidateMins = (totalMins + i) % 1440;
-      const hh = String(Math.floor(candidateMins / 60)).padStart(2, '0');
-      const mm = String(candidateMins % 60).padStart(2, '0');
-      const candidate = `${hh}:${mm}`;
-      if (!usedTimes.has(candidate)) {
-        return candidate;
-      }
-    }
-    return normalized;
-  };
 
   // Set of duplicate Daily keys for legacy data badges in table
   const duplicateDailyKeys = useMemo(() => {
@@ -549,6 +467,7 @@ export default function MonitoringView({
 
   const monthlyAvgPh = avgStrict(monthlySamples.map(w => w.ph), 2);
   const monthlyAvgTss = avgStrict(monthlySamples.map(w => w.tss), 1);
+  const monthlyAvgDebit = avgStrict(monthlySamples.map(w => w.debit), 3);
   const monthlyAvgFe = avgStrict(monthlySamples.map(w => w.fe), 2);
   const monthlyAvgMn = avgStrict(monthlySamples.map(w => w.mn), 2);
 
@@ -562,7 +481,6 @@ export default function MonitoringView({
       (l) => l.code === item.locationCode || item.location.includes(l.code)
     );
     const locCode = item.locationCode || matchedLoc?.code || 'KPL-01';
-    setWLocationId(matchedLoc?.id || '');
     setWLocationCode(locCode);
     setWLoc(item.location);
     setWSource(item.wastewaterSource || matchedLoc?.defaultSource || 'Settling Pond Outlet');
@@ -585,7 +503,6 @@ export default function MonitoringView({
         .then((photoDoc) => {
           if (photoDoc) {
             setWPhoto({
-              downloadUrl: photoDoc.downloadUrl,
               dataUrl: photoDoc.dataUrl,
               mimeType: photoDoc.mimeType,
               width: photoDoc.width,
@@ -594,13 +511,11 @@ export default function MonitoringView({
             });
           }
         })
-        .catch(() => {})
         .finally(() => {
           setIsPhotoLoading(false);
         });
     }
 
-    setWaterFormError(null);
     setShowWaterForm(true);
   };
 
@@ -610,12 +525,10 @@ export default function MonitoringView({
     setWWeather('Cerah');
     const firstLoc = locations.find((l) => l.isActive) || locations[0];
     if (firstLoc) {
-      setWLocationId(firstLoc.id);
       setWLocationCode(firstLoc.code);
       setWLoc(`${firstLoc.name} (${firstLoc.code})`);
       setWSource(firstLoc.defaultSource);
     } else {
-      setWLocationId('');
       setWLocationCode('KPL-01');
       setWLoc('KPL Tambang Blok Utara (KPL-01)');
       setWSource('Settling Pond Outlet');
@@ -630,8 +543,6 @@ export default function MonitoringView({
     setWCorrectionReason('');
     setWMonitoringType('Harian');
     setWPhoto(null);
-    setWaterFormError(null);
-    setIsWaterSubmitting(false);
     setEditingWaterId(null);
   };
 
@@ -650,7 +561,6 @@ export default function MonitoringView({
     setSwCorrectionReason('');
     setSwKelasAir('II');
     setSwMonitoringType('Harian');
-    setSurfaceFormError(null);
     setEditingSurfaceWaterId(null);
   };
 
@@ -670,7 +580,6 @@ export default function MonitoringView({
     setSwCorrectionReason(item.correctionReason || '');
     setSwKelasAir(item.kelasAir || 'II');
     setSwMonitoringType(item.monitoringType || 'Harian');
-    setSurfaceFormError(null);
     setShowSurfaceForm(true);
   };
 
@@ -683,38 +592,18 @@ export default function MonitoringView({
     swFeNum !== null && swFeNum >= 0 &&
     swMnNum !== null && swMnNum >= 0;
 
-  const handleSurfaceSubmit = async (e: React.FormEvent) => {
+  const handleSurfaceSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSurfaceSubmitting) return;
-    setSurfaceFormError(null);
-    if (!swDate) {
-      const msg = 'Tanggal sampling air permukaan wajib diisi.';
-      setSurfaceFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (swLoc.trim().length < 3) {
-      const msg = 'Lokasi sampling sungai minimal 3 karakter.';
-      setSurfaceFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (swOfficer.trim().length < 2) {
-      const msg = 'Nama petugas pengambil sampel minimal 2 karakter.';
-      setSurfaceFormError(msg);
-      triggerToast(msg, 'warning');
+    if (!swOfficer.trim()) {
+      triggerToast('Masukkan nama petugas sampling.', 'warning');
       return;
     }
     if (!areAllSurfaceNumbersValid) {
-      const msg = 'Semua parameter angka air permukaan wajib diisi dengan nilai numerik valid (pH 0–14, nilai lain ≥ 0).';
-      setSurfaceFormError(msg);
-      triggerToast(msg, 'warning');
+      triggerToast('Semua parameter angka air permukaan wajib diisi dengan nilai numerik valid (tidak kosong/NaN).', 'warning');
       return;
     }
     if (editingSurfaceWaterId && !swCorrectionReason.trim()) {
-      const msg = 'Alasan koreksi wajib diisi saat mengubah catatan kualitas air permukaan.';
-      setSurfaceFormError(msg);
-      triggerToast(msg, 'warning');
+      triggerToast('Alasan koreksi wajib diisi saat mengubah catatan kualitas air permukaan.', 'warning');
       return;
     }
 
@@ -737,23 +626,17 @@ export default function MonitoringView({
         : {}),
     };
 
-    try {
-      setIsSurfaceSubmitting(true);
-      if (editingSurfaceWaterId) {
-        if (onUpdateSurfaceWater) {
-          await onUpdateSurfaceWater(editingSurfaceWaterId, payload);
-        }
-      } else {
-        await onAddSurfaceWater(payload);
+    if (editingSurfaceWaterId) {
+      if (onUpdateSurfaceWater) {
+        onUpdateSurfaceWater(editingSurfaceWaterId, payload);
       }
-      resetSurfaceWaterForm();
-      setShowSurfaceForm(false);
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : 'Gagal menyimpan data kualitas air permukaan.';
-      setSurfaceFormError(errMsg);
-    } finally {
-      setIsSurfaceSubmitting(false);
+      setEditingSurfaceWaterId(null);
+    } else {
+      onAddSurfaceWater(payload);
     }
+
+    resetSurfaceWaterForm();
+    setShowSurfaceForm(false);
   };
 
   const startEditRain = (item: RainfallData) => {
@@ -766,70 +649,29 @@ export default function MonitoringView({
     setRRainfallStr(item.rainfall !== null && item.rainfall !== undefined ? String(item.rainfall) : '');
     setRWeather(item.weather);
     setRNotes(item.notes || '');
-    setRainFormError(null);
     setShowRainForm(true);
   };
 
   // Submit water
   const handleWaterSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (isWaterSubmitting) return;
-    setWaterFormError(null);
-
-    if (!wDate) {
-      const msg = 'Tanggal sampling wajib diisi.';
-      setWaterFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-
-    if (!wLocationCode.trim() || !wLoc.trim()) {
-      const msg = 'Titik sampling wajib dipilih.';
-      setWaterFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-
-    if (wSource.trim().length < 2) {
-      const msg = 'Sumber air limbah wajib diisi minimal 2 karakter.';
-      setWaterFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-
-    if (wOfficer.trim().length < 2) {
-      const msg = 'Masukkan nama petugas sampling (minimal 2 karakter).';
-      setWaterFormError(msg);
-      triggerToast(msg, 'warning');
+    if (!wOfficer.trim()) {
+      triggerToast('Masukkan nama petugas sampling.', 'warning');
       return;
     }
 
     if (!areAllNumbersFilledAndFinite) {
-      const msg = 'Semua parameter angka (pH 0–14, TSS, Debit, Fe, Mn) wajib diisi dengan nilai numerik valid.';
-      setWaterFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-
-    const normalizedTime = normalizeSampleTimeHHmm(wSampleTime, '');
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(normalizedTime)) {
-      const msg = 'Format Jam Sampling (WITA) harus HH:mm 24 jam (contoh: 08:30 atau 08.30).';
-      setWaterFormError(msg);
-      triggerToast(msg, 'warning');
+      triggerToast('Semua parameter angka (pH, TSS, Debit, Fe, Mn) wajib diisi dengan nilai numerik valid.', 'warning');
       return;
     }
 
     if (editingWaterId && !wCorrectionReason.trim()) {
-      const msg = 'Alasan koreksi wajib diisi saat memperbarui data sampling air limbah.';
-      setWaterFormError(msg);
-      triggerToast(msg, 'warning');
+      triggerToast('Alasan koreksi wajib diisi saat memperbarui data sampling air limbah.', 'warning');
       return;
     }
 
     if (isDuplicateDaily) {
-      const msg = `Data harian titik ${wLocationCode} tanggal ${formatIndoDate(wDate)} jam ${normalizedTime} sudah ada. Ubah jam sampling atau klik "Perbarui Data yang Ada dengan Nilai Ini".`;
-      setWaterFormError(msg);
-      triggerToast(msg, 'warning');
+      triggerToast(`Data harian titik ${wLocationCode} tanggal ${formatIndoDate(wDate)} sudah ada. Edit data yang ada.`, 'warning');
       return;
     }
 
@@ -838,7 +680,7 @@ export default function MonitoringView({
       location: wLoc,
       locationCode: wLocationCode,
       wastewaterSource: wSource.trim(),
-      sampleTime: normalizedTime,
+      sampleTime: wSampleTime,
       weather: wWeather,
       officer: wOfficer.trim(),
       ph: wPhNum!,
@@ -856,12 +698,11 @@ export default function MonitoringView({
     const photoPayload = wPhoto
       ? {
           ...wPhoto,
-          takenAt: `${wDate} ${normalizedTime}`,
+          takenAt: `${wDate} ${wSampleTime}`,
         }
       : null;
 
     try {
-      setIsWaterSubmitting(true);
       if (editingWaterId) {
         if (onUpdateWastewater) {
           await onUpdateWastewater(editingWaterId, payload, photoPayload);
@@ -871,36 +712,17 @@ export default function MonitoringView({
       }
       resetWaterForm();
       setShowWaterForm(false);
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : 'Gagal menyimpan data pengujian air limbah.';
-      setWaterFormError(errMsg);
-    } finally {
-      setIsWaterSubmitting(false);
+    } catch {
+      // Handled by service
     }
   };
 
   // Submit rain
-  const handleRainSubmit = async (e: React.FormEvent) => {
+  const handleRainSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isRainSubmitting) return;
-    setRainFormError(null);
-    if (!rDate) {
-      const msg = 'Tanggal pengamatan curah hujan wajib diisi.';
-      setRainFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (rStation.trim().length < 3) {
-      const msg = 'Nama stasiun pos pengamatan minimal 3 karakter.';
-      setRainFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
     const rRainfallNum = parseStrictNumber(rRainfallStr);
     if (rRainfallNum === null || rRainfallNum < 0) {
-      const msg = 'Volume curah hujan (mm) wajib diisi dengan angka valid (>= 0).';
-      setRainFormError(msg);
-      triggerToast(msg, 'warning');
+      triggerToast('Volume curah hujan (mm) wajib diisi dengan angka valid (>= 0).', 'warning');
       return;
     }
 
@@ -918,7 +740,7 @@ export default function MonitoringView({
       startTime: rStart,
       endTime: rEnd,
       duration,
-      station: rStation.trim(),
+      station: rStation,
       gaugeType: rType,
       rainfall: rRainfallNum,
       intensity,
@@ -926,27 +748,19 @@ export default function MonitoringView({
       notes: rNotes
     };
 
-    try {
-      setIsRainSubmitting(true);
-      if (editingRainId) {
-        if (onUpdateRainfall) {
-          await onUpdateRainfall(editingRainId, payload);
-        }
-        setEditingRainId(null);
-      } else {
-        await onAddRainfall(payload);
+    if (editingRainId) {
+      if (onUpdateRainfall) {
+        onUpdateRainfall(editingRainId, payload);
       }
-      setRNotes('');
-      setRRainfallStr('');
-      setRWeather('Clear');
-      setRainFormError(null);
-      setShowRainForm(false);
-    } catch (err: unknown) {
-      const errMsg = err instanceof Error ? err.message : 'Gagal menyimpan data curah hujan.';
-      setRainFormError(errMsg);
-    } finally {
-      setIsRainSubmitting(false);
+      setEditingRainId(null);
+    } else {
+      onAddRainfall(payload);
     }
+
+    setRNotes('');
+    setRRainfallStr('');
+    setRWeather('Clear');
+    setShowRainForm(false);
   };
 
   // Surface Water Months & Statistics
@@ -957,7 +771,19 @@ export default function MonitoringView({
 
   const activeSurfaceMonth = selectedStatsMonth || (uniqueSurfaceMonths[0] || '');
 
-  // Monthly Statistics (Selected active month)
+  // 1. Daily Statistics (Latest available sampling date)
+  const surfaceDates = surfaceWater.map(s => s.date).filter(Boolean);
+  const latestSurfaceDate = surfaceDates.length > 0 ? [...surfaceDates].sort().reverse()[0] : null;
+
+  const dailySurfaceSamples = latestSurfaceDate ? surfaceWater.filter(s => s.date === latestSurfaceDate) : [];
+  const dailySurfaceSafeCount = dailySurfaceSamples.filter(s => s.status === 'Safe').length;
+  const dailySurfaceWarningCount = dailySurfaceSamples.filter(s => s.status === 'Warning').length;
+  const dailySurfaceExceededCount = dailySurfaceSamples.filter(s => s.status === 'Exceeded').length;
+  const dailySurfaceEvaluated = dailySurfaceSafeCount + dailySurfaceWarningCount + dailySurfaceExceededCount;
+  const dailySurfaceTotal = dailySurfaceSamples.length;
+  const dailySurfaceComplianceRate = dailySurfaceEvaluated > 0 ? Math.round(((dailySurfaceSafeCount + dailySurfaceWarningCount) / dailySurfaceEvaluated) * 100) : 0;
+
+  // 2. Monthly Statistics (Selected active month)
   const monthlySurfaceSamples = activeSurfaceMonth ? surfaceWater.filter(s => s.date && s.date.startsWith(activeSurfaceMonth)) : [];
   const monthlySurfaceSafeCount = monthlySurfaceSamples.filter(s => s.status === 'Safe').length;
   const monthlySurfaceWarningCount = monthlySurfaceSamples.filter(s => s.status === 'Warning').length;
@@ -1119,7 +945,7 @@ export default function MonitoringView({
                       <span className="text-sm font-extrabold font-mono text-text-hi tabular-nums">
                         {dailyEvaluatedTotal > 0 ? `${dailyComplianceRate}%` : '—'}
                       </span>
-                      <span className="block text-[10.5px] uppercase tracking-wider text-text-low font-mono mt-0.5">
+                      <span className="block text-[8px] uppercase tracking-wider text-text-low font-mono mt-0.5">
                         Kepatuhan
                       </span>
                     </div>
@@ -1139,15 +965,15 @@ export default function MonitoringView({
                     <div className="grid grid-cols-3 gap-2 text-center font-mono text-[10px]">
                       <div className="bg-neon-green/10 border border-neon-green/30 rounded-xl py-1.5">
                         <span className="text-neon-green block font-bold text-xs tabular-nums">{dailySafeCount}</span>
-                        <span className="text-text-mid block text-[10.5px] uppercase tracking-wide">Memenuhi</span>
+                        <span className="text-text-mid block text-[8px] uppercase tracking-wide">Memenuhi</span>
                       </div>
                       <div className="bg-neon-amber/10 border border-neon-amber/30 rounded-xl py-1.5">
                         <span className="text-neon-amber block font-bold text-xs tabular-nums">{dailyWarningCount}</span>
-                        <span className="text-text-mid block text-[10.5px] uppercase tracking-wide">Mendekati</span>
+                        <span className="text-text-mid block text-[8px] uppercase tracking-wide">Mendekati</span>
                       </div>
                       <div className="bg-neon-red/10 border border-neon-red/30 rounded-xl py-1.5">
                         <span className="text-neon-red block font-bold text-xs tabular-nums">{dailyExceededCount}</span>
-                        <span className="text-text-mid block text-[10.5px] uppercase tracking-wide">Melebihi</span>
+                        <span className="text-text-mid block text-[8px] uppercase tracking-wide">Melebihi</span>
                       </div>
                     </div>
                   </div>
@@ -1232,19 +1058,19 @@ export default function MonitoringView({
                     <span className="text-2xl font-extrabold font-mono tabular-nums text-neon-cyan">
                       {monthlyEvaluatedTotal > 0 ? `${monthlyComplianceRate}%` : '—'}
                     </span>
-                    <span className="text-[10.5px] uppercase tracking-wider text-text-mid font-mono mt-0.5">Kepatuhan Terverifikasi</span>
-                    <span className="text-[10.5px] text-text-low font-mono mt-1 tabular-nums">
+                    <span className="text-[9px] uppercase tracking-wider text-text-mid font-mono mt-0.5">Kepatuhan Terverifikasi</span>
+                    <span className="text-[9px] text-text-low font-mono mt-1 tabular-nums">
                       {monthlyTotal} Uji{monthlyUnverifiedOrIncompleteCount > 0 ? ` (${monthlyUnverifiedOrIncompleteCount} blm ev.)` : ''}
                     </span>
                   </div>
 
                   <div className="sm:col-span-8 space-y-1.5">
-                    <span className="text-[10.5px] font-bold uppercase tracking-widest text-text-low font-mono block">
+                    <span className="text-[9.5px] font-bold uppercase tracking-widest text-text-low font-mono block">
                       Rata-Rata Parameter Bulanan
                     </span>
                     <div className="grid grid-cols-2 gap-2 text-center font-mono tabular-nums">
                       <div className="bg-bg-2/60 border border-border-subtle rounded-xl p-1.5 flex flex-col justify-center">
-                        <span className="text-text-mid text-[10.5px] uppercase">Rerata pH</span>
+                        <span className="text-text-mid text-[8px] uppercase">Rerata pH</span>
                         <strong
                           className={`text-xs mt-0.5 ${
                             monthlyAvgPh !== null && phMinLimit !== null && phMaxLimit !== null && (monthlyAvgPh < phMinLimit || monthlyAvgPh > phMaxLimit)
@@ -1256,33 +1082,33 @@ export default function MonitoringView({
                         </strong>
                       </div>
                       <div className="bg-bg-2/60 border border-border-subtle rounded-xl p-1.5 flex flex-col justify-center">
-                        <span className="text-text-mid text-[10.5px] uppercase">Rerata TSS</span>
+                        <span className="text-text-mid text-[8px] uppercase">Rerata TSS</span>
                         <strong
                           className={`text-xs mt-0.5 ${
                             monthlyAvgTss !== null && tssMaxLimit !== null && monthlyAvgTss > tssMaxLimit ? 'text-neon-red' : 'text-text-hi'
                           }`}
                         >
-                          {formatLocaleNumberStrict(monthlyAvgTss, 0, 1)} <span className="text-[10.5px] font-normal text-text-low">mg/L</span>
+                          {formatLocaleNumberStrict(monthlyAvgTss, 0, 1)} <span className="text-[8px] font-normal text-text-low">mg/L</span>
                         </strong>
                       </div>
                       <div className="bg-bg-2/60 border border-border-subtle rounded-xl p-1.5 flex flex-col justify-center">
-                        <span className="text-text-mid text-[10.5px] uppercase">Rerata Fe</span>
+                        <span className="text-text-mid text-[8px] uppercase">Rerata Fe</span>
                         <strong
                           className={`text-xs mt-0.5 ${
                             monthlyAvgFe !== null && feMaxLimit !== null && monthlyAvgFe > feMaxLimit ? 'text-neon-red' : 'text-text-hi'
                           }`}
                         >
-                          {formatLocaleNumberStrict(monthlyAvgFe, 1, 2)} <span className="text-[10.5px] font-normal text-text-low">mg/L</span>
+                          {formatLocaleNumberStrict(monthlyAvgFe, 1, 2)} <span className="text-[8px] font-normal text-text-low">mg/L</span>
                         </strong>
                       </div>
                       <div className="bg-bg-2/60 border border-border-subtle rounded-xl p-1.5 flex flex-col justify-center">
-                        <span className="text-text-mid text-[10.5px] uppercase">Rerata Mn</span>
+                        <span className="text-text-mid text-[8px] uppercase">Rerata Mn</span>
                         <strong
                           className={`text-xs mt-0.5 ${
                             monthlyAvgMn !== null && mnMaxLimit !== null && monthlyAvgMn > mnMaxLimit ? 'text-neon-red' : 'text-text-hi'
                           }`}
                         >
-                          {formatLocaleNumberStrict(monthlyAvgMn, 1, 2)} <span className="text-[10.5px] font-normal text-text-low">mg/L</span>
+                          {formatLocaleNumberStrict(monthlyAvgMn, 1, 2)} <span className="text-[8px] font-normal text-text-low">mg/L</span>
                         </strong>
                       </div>
                     </div>
@@ -1417,11 +1243,9 @@ export default function MonitoringView({
                     id="water-field-date"
                     type="date"
                     required
+                    max={todayLocalISO()}
                     value={wDate}
-                    onChange={(e) => {
-                      setWDate(e.target.value);
-                      setWaterFormError(null);
-                    }}
+                    onChange={(e) => setWDate(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-mono"
                   />
                 </div>
@@ -1435,18 +1259,10 @@ export default function MonitoringView({
                     type="text"
                     required
                     placeholder="HH:mm (cth: 08:30)"
-                    title="Format jam HH:mm atau HH.mm (24 jam, misal 08:30)"
+                    pattern="^([01]\d|2[0-3]):[0-5]\d$"
+                    title="Format jam harus HH:mm (24 jam, misal 08:30)"
                     value={wSampleTime}
-                    onChange={(e) => {
-                      setWSampleTime(e.target.value);
-                      setWaterFormError(null);
-                    }}
-                    onBlur={() => {
-                      const norm = normalizeSampleTimeHHmm(wSampleTime, '');
-                      if (/^([01]\d|2[0-3]):[0-5]\d$/.test(norm) && norm !== wSampleTime) {
-                        setWSampleTime(norm);
-                      }
-                    }}
+                    onChange={(e) => setWSampleTime(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-mono"
                   />
                 </div>
@@ -1487,22 +1303,9 @@ export default function MonitoringView({
               {/* Row 2 */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
-                  <div className="flex items-center justify-between gap-2 mb-1.5">
-                    <label className="block text-[11px] text-text-mid font-bold uppercase">
-                      Titik Sampling (Master) *
-                    </label>
-                    {canManageStd ? (
-                      <button
-                        type="button"
-                        onClick={() => setShowLocationModal(true)}
-                        className="text-[10.5px] font-semibold text-neon-cyan hover:underline cursor-pointer"
-                      >
-                        Ubah / Kelola ID Titik
-                      </button>
-                    ) : (
-                      <span className="text-[10px] text-text-low">Ubah ID: Superintendent+</span>
-                    )}
-                  </div>
+                  <label className="block text-[11px] text-text-mid font-bold mb-1.5 uppercase">
+                    Titik Sampling (Master) *
+                  </label>
                   <select
                     id="water-field-location-select"
                     required
@@ -1511,12 +1314,10 @@ export default function MonitoringView({
                       const selCode = e.target.value;
                       setWLocationCode(selCode);
                       const target = locations.find((l) => l.code === selCode);
-                      setWLocationId(target?.id || '');
                       if (target) {
                         setWLoc(`${target.name} (${target.code})`);
                         setWSource(target.defaultSource);
                       }
-                      setWaterFormError(null);
                     }}
                     className="w-full px-3 py-2 text-xs font-semibold cursor-pointer"
                   >
@@ -1525,11 +1326,6 @@ export default function MonitoringView({
                         {loc.name} ({loc.code}) {!loc.isActive ? '[Nonaktif]' : ''}
                       </option>
                     ))}
-                    {wLocationCode && !locations.some((l) => l.code === wLocationCode) && (
-                      <option value={wLocationCode}>
-                        {wLoc || wLocationCode}
-                      </option>
-                    )}
                   </select>
                 </div>
 
@@ -1586,7 +1382,7 @@ export default function MonitoringView({
                         wPhNum !== null && (wPhNum < 0 || wPhNum > 14) ? '!border-neon-red' : ''
                       }`}
                     />
-                    <span className="text-[10.5px] text-text-low mt-0.5 block font-mono">Baku: {phLimitRange}</span>
+                    <span className="text-[9px] text-text-low mt-0.5 block font-mono">Baku: {phLimitRange}</span>
                   </div>
 
                   <div>
@@ -1603,7 +1399,7 @@ export default function MonitoringView({
                       onChange={(e) => setWTssStr(e.target.value)}
                       className="w-full px-3 py-2 text-xs font-mono"
                     />
-                    <span className="text-[10.5px] text-text-low mt-0.5 block font-mono">Baku: {tssLimit}</span>
+                    <span className="text-[9px] text-text-low mt-0.5 block font-mono">Baku: {tssLimit}</span>
                   </div>
 
                   <div>
@@ -1620,7 +1416,7 @@ export default function MonitoringView({
                       onChange={(e) => setWDebitStr(e.target.value)}
                       className="w-full px-3 py-2 text-xs font-mono"
                     />
-                    <span className="text-[10.5px] text-text-low mt-0.5 block font-mono">Pantau debit outlet</span>
+                    <span className="text-[9px] text-text-low mt-0.5 block font-mono">Pantau debit outlet</span>
                   </div>
 
                   <div>
@@ -1637,7 +1433,7 @@ export default function MonitoringView({
                       onChange={(e) => setWFeStr(e.target.value)}
                       className="w-full px-3 py-2 text-xs font-mono"
                     />
-                    <span className="text-[10.5px] text-text-low mt-0.5 block font-mono">Baku: {feLimit}</span>
+                    <span className="text-[9px] text-text-low mt-0.5 block font-mono">Baku: {feLimit}</span>
                   </div>
 
                   <div>
@@ -1654,7 +1450,7 @@ export default function MonitoringView({
                       onChange={(e) => setWMnStr(e.target.value)}
                       className="w-full px-3 py-2 text-xs font-mono"
                     />
-                    <span className="text-[10.5px] text-text-low mt-0.5 block font-mono">Baku: {mnLimit}</span>
+                    <span className="text-[9px] text-text-low mt-0.5 block font-mono">Baku: {mnLimit}</span>
                   </div>
                 </div>
 
@@ -1669,7 +1465,7 @@ export default function MonitoringView({
                         : ['mg/L', 'g/L', 'µg/L', 'ppm'];
                     return (
                       <div key={pk} className="flex items-center gap-1.5">
-                        <span className="text-[10.5px] text-text-low uppercase font-mono">Satuan:</span>
+                        <span className="text-[9px] text-text-low uppercase font-mono">Satuan:</span>
                         <select
                           aria-label={`Satuan ${pk}`}
                           value={wUnitMap[pk] || '-'}
@@ -1720,109 +1516,16 @@ export default function MonitoringView({
                 )}
               </div>
 
-              {/* Non-blocking Info Alert when same day has records at other hours */}
-              {!isDuplicateDaily && sameDayDailyRecords.length > 0 && (
-                <div className="p-3 rounded-xl bg-neon-cyan/10 border border-neon-cyan/30 text-neon-cyan text-xs flex flex-wrap items-center justify-between gap-2 font-medium">
-                  <span>
-                    Sudah ada {sameDayDailyRecords.length} catatan harian di titik{' '}
-                    <strong className="font-mono">{wLocationCode}</strong> tanggal{' '}
-                    <strong className="font-mono">{formatIndoDate(wDate)}</strong> (Jam{' '}
-                    <span className="font-mono">
-                      {sameDayDailyRecords.map((r) => normalizeHHmm(r.sampleTime)).join(', ')}
+              {/* Duplicate Warning Alert */}
+              {isDuplicateDaily && (
+                <div className="p-3.5 rounded-xl bg-neon-amber/10 border border-neon-amber/35 text-neon-amber text-xs flex items-center gap-2.5 font-medium">
+                  <AlertTriangle className="h-5 w-5 shrink-0 text-neon-amber" />
+                  <div>
+                    <span className="font-bold block">Peringatan Duplikasi Data Harian:</span>
+                    <span>
+                      Data harian titik <strong className="font-mono">{wLocationCode}</strong> tanggal{' '}
+                      <strong className="font-mono">{formatIndoDate(wDate)}</strong> sudah ada. Edit data yang ada.
                     </span>
-                    ). Menyimpan dengan jam <strong className="font-mono">{normalizeHHmm(wSampleTime)}</strong> akan menambah entri baru.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => startEditWater(sameDayDailyRecords[0])}
-                    className="px-2.5 py-1 rounded-lg bg-bg-2/80 hover:bg-bg-1 border border-border-subtle text-text-hi font-semibold text-[11px] cursor-pointer transition-colors"
-                  >
-                    Edit Data Jam {normalizeHHmm(sameDayDailyRecords[0].sampleTime)}
-                  </button>
-                </div>
-              )}
-
-              {/* Duplicate Warning Alert (exact same date, location, and sampleTime) */}
-              {isDuplicateDaily && duplicateDailyRecord && (
-                <div className="p-3.5 rounded-xl bg-neon-amber/10 border border-neon-amber/35 text-neon-amber text-xs space-y-2.5 font-medium">
-                  <div className="flex items-start gap-2.5">
-                    <AlertTriangle className="h-5 w-5 shrink-0 text-neon-amber mt-0.5" />
-                    <div className="space-y-1">
-                      <span className="font-bold block">Data Harian Jam {normalizeHHmm(wSampleTime)} Sudah Ada:</span>
-                      <span className="block">
-                        Data harian titik <strong className="font-mono">{wLocationCode}</strong> tanggal{' '}
-                        <strong className="font-mono">{formatIndoDate(wDate)}</strong> jam{' '}
-                        <strong className="font-mono">{normalizeHHmm(duplicateDailyRecord.sampleTime)}</strong> sudah tercatat (Petugas:{' '}
-                        {duplicateDailyRecord.officer || '-'}). Anda dapat memperbarui data tersebut atau mengubah jam sampling untuk menambah entri baru.
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2 pl-7">
-                    <button
-                      id="water-dup-apply-edit-btn"
-                      type="button"
-                      onClick={() => {
-                        setEditingWaterId(duplicateDailyRecord.id);
-                        setWaterFormError(null);
-                        if (!wCorrectionReason.trim()) {
-                          setWCorrectionReason('Pembaruan hasil pengujian harian');
-                        }
-                        if (duplicateDailyRecord.hasPhoto && !wPhoto) {
-                          setIsPhotoLoading(true);
-                          waterQualityService
-                            .getPhoto(duplicateDailyRecord.id)
-                            .then((photoDoc) => {
-                              if (photoDoc) {
-                                setWPhoto({
-                                  downloadUrl: photoDoc.downloadUrl,
-                                  dataUrl: photoDoc.dataUrl,
-                                  mimeType: photoDoc.mimeType,
-                                  width: photoDoc.width,
-                                  height: photoDoc.height,
-                                  sizeBytes: photoDoc.sizeBytes,
-                                });
-                              }
-                            })
-                            .finally(() => {
-                              setIsPhotoLoading(false);
-                            });
-                        }
-                        triggerToast('Mode edit aktif dengan nilai yang baru Anda isi. Klik Update Records untuk menyimpan.', 'info');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-neon-amber/20 hover:bg-neon-amber/30 border border-neon-amber/40 text-neon-amber font-bold text-[11px] cursor-pointer transition-colors"
-                    >
-                      Perbarui Data yang Ada dengan Nilai Ini
-                    </button>
-                    <button
-                      id="water-dup-next-time-btn"
-                      type="button"
-                      onClick={() => {
-                        const nextTime = getNextAvailableSampleTime(wSampleTime);
-                        setWSampleTime(nextTime);
-                        setWaterFormError(null);
-                        triggerToast(`Jam sampling diubah ke ${nextTime} WITA untuk entri baru.`, 'info');
-                      }}
-                      className="px-3 py-1.5 rounded-lg bg-neon-cyan/15 hover:bg-neon-cyan/25 border border-neon-cyan/35 text-neon-cyan font-bold text-[11px] cursor-pointer transition-colors"
-                    >
-                      Gunakan Jam Berikutnya &amp; Simpan Baru
-                    </button>
-                    <button
-                      id="water-dup-load-existing-btn"
-                      type="button"
-                      onClick={() => startEditWater(duplicateDailyRecord)}
-                      className="px-3 py-1.5 rounded-lg bg-bg-2/80 hover:bg-bg-1 border border-border-subtle text-text-hi font-semibold text-[11px] cursor-pointer transition-colors"
-                    >
-                      Muat Data Tersimpan
-                    </button>
-                    {canManageStd && (
-                      <button
-                        type="button"
-                        onClick={() => setShowLocationModal(true)}
-                        className="px-3 py-1.5 rounded-lg bg-bg-2/80 hover:bg-bg-1 border border-border-subtle text-neon-cyan font-semibold text-[11px] cursor-pointer transition-colors"
-                      >
-                        Ubah / Tambah ID Titik
-                      </button>
-                    )}
                   </div>
                 </div>
               )}
@@ -1844,61 +1547,38 @@ export default function MonitoringView({
                 <p className="text-[11px] text-text-mid">{waterEval.evaluationReason}</p>
               </div>
 
-              {waterFormError && (
-                <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-neon-red text-xs flex items-start gap-2 font-medium">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{waterFormError}</span>
-                </div>
-              )}
-
               {/* Actions */}
-              <div className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border-subtle">
-                <div className="text-[11px] text-text-low">
-                  {!wDate && 'Tanggal sampling wajib diisi. '}
-                  {!wLocationCode && 'Titik sampling wajib dipilih. '}
-                  {wOfficer.trim().length < 2 && 'Nama petugas minimal 2 karakter. '}
-                  {!areAllNumbersFilledAndFinite && 'Lengkapi pH (0–14), TSS, Debit, Fe, dan Mn dengan angka valid. '}
-                  {isDuplicateDaily && 'Jam sampling sama dengan data yang ada — ubah jam atau pilih Perbarui Data.'}
-                </div>
-                <div className="flex items-center justify-end gap-3.5 ml-auto">
-                  <button
-                    id="water-form-cancel"
-                    type="button"
-                    onClick={() => {
-                      setShowWaterForm(false);
-                      resetWaterForm();
-                    }}
-                    className="px-4 py-2 text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    id="water-form-submit"
-                    type="submit"
-                    disabled={isWaterSubmitting}
-                    className={`px-5 py-2.5 text-xs rounded-xl transition-all flex items-center gap-2 ${
-                      isWaterSubmitting
-                        ? 'bg-bg-2 text-text-low border border-border-subtle cursor-not-allowed opacity-60 font-bold'
-                        : 'neon-btn-primary cursor-pointer'
-                    }`}
-                    title={
-                      !areAllNumbersFilledAndFinite
-                        ? 'Lengkapi semua parameter angka sebelum menyimpan'
-                        : isDuplicateDaily
-                        ? 'Data harian untuk titik, tanggal, dan jam ini sudah ada — klik untuk melihat opsi'
-                        : 'Simpan catatan pengujian'
-                    }
-                  >
-                    {isWaterSubmitting && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {isWaterSubmitting
-                      ? editingWaterId
-                        ? 'Memperbarui...'
-                        : 'Menyimpan...'
-                      : editingWaterId
-                      ? 'Update Records'
-                      : 'Simpan Records'}
-                  </button>
-                </div>
+              <div className="flex items-center justify-end gap-3.5 pt-3 border-t border-border-subtle">
+                <button
+                  id="water-form-cancel"
+                  type="button"
+                  onClick={() => {
+                    setShowWaterForm(false);
+                    resetWaterForm();
+                  }}
+                  className="px-4 py-2 text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
+                >
+                  Batal
+                </button>
+                <button
+                  id="water-form-submit"
+                  type="submit"
+                  disabled={!areAllNumbersFilledAndFinite || !wOfficer.trim() || isDuplicateDaily || !wDate || !wLocationCode}
+                  className={`px-5 py-2.5 text-xs rounded-xl transition-all ${
+                    !areAllNumbersFilledAndFinite || !wOfficer.trim() || isDuplicateDaily || !wDate || !wLocationCode
+                      ? 'bg-bg-2 text-text-low border border-border-subtle cursor-not-allowed opacity-60 font-bold'
+                      : 'neon-btn-primary cursor-pointer'
+                  }`}
+                  title={
+                    !areAllNumbersFilledAndFinite
+                      ? 'Lengkapi semua parameter angka sebelum menyimpan'
+                      : isDuplicateDaily
+                      ? 'Data harian untuk titik dan tanggal ini sudah ada'
+                      : 'Simpan catatan pengujian'
+                  }
+                >
+                  {editingWaterId ? 'Update Records' : 'Simpan Records'}
+                </button>
               </div>
             </form>
           )}
@@ -1936,7 +1616,7 @@ export default function MonitoringView({
                     {filteredWater.map((item) => (
                       <tr key={item.id}>
                         <td className="p-3.5 pl-5 font-mono tabular-nums">
-                          <span className="text-text-low block text-[10.5px]">{item.id}</span>
+                          <span className="text-text-low block text-[9px]">{item.id}</span>
                           <span className="font-semibold text-text-hi">{item.date}</span>
                         </td>
                         <td className="p-3.5">
@@ -1950,7 +1630,7 @@ export default function MonitoringView({
                             )}
                             {item.weather && <span className="text-[10px] text-text-mid">• {item.weather}</span>}
                             <span
-                              className={`text-[10.5px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider border ${
+                              className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider border ${
                                 item.monitoringType === 'Bulanan'
                                   ? 'bg-neon-violet/15 text-neon-violet border-neon-violet/30'
                                   : 'bg-neon-cyan/15 text-neon-cyan border-neon-cyan/30'
@@ -1960,12 +1640,12 @@ export default function MonitoringView({
                             </span>
                             {(item.monitoringType ?? 'Harian') === 'Harian' &&
                               duplicateDailyKeys.has(`${item.date}_${item.locationCode || item.location}`) && (
-                                <span className="text-[10.5px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-neon-amber/15 text-neon-amber border border-neon-amber/30">
+                                <span className="text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider bg-neon-amber/15 text-neon-amber border border-neon-amber/30">
                                   Ganda
                                 </span>
                               )}
                             {!isMasteredLocation(item) && (
-                              <span className="text-[10.5px] px-1.5 py-0.5 rounded font-medium bg-neon-red/15 text-neon-red border border-neon-red/30">
+                              <span className="text-[9px] px-1.5 py-0.5 rounded font-medium bg-neon-red/15 text-neon-red border border-neon-red/30">
                                 lokasi belum terdaftar
                               </span>
                             )}
@@ -1985,7 +1665,7 @@ export default function MonitoringView({
                                       setIsLoadingLazyPhoto(false);
                                     });
                                 }}
-                                className="text-[10.5px] px-1.5 py-0.5 rounded font-bold flex items-center gap-1 bg-neon-green/15 hover:bg-neon-green/25 text-neon-green border border-neon-green/30 cursor-pointer transition-colors"
+                                className="text-[9px] px-1.5 py-0.5 rounded font-bold flex items-center gap-1 bg-neon-green/15 hover:bg-neon-green/25 text-neon-green border border-neon-green/30 cursor-pointer transition-colors"
                                 title="Lihat Foto Evidence Sampling"
                               >
                                 <Camera className="w-2.5 h-2.5" />
@@ -2044,24 +1724,12 @@ export default function MonitoringView({
                           {formatLocaleNumberStrict(item.mn, 1, 3)}
                         </td>
                         <td className="p-3.5 text-center" title={item.evaluationReason || undefined}>
-                          <StatusBadge status={item.evaluationStatus || item.status || 'Menunggu evaluasi server'} />
+                          <StatusBadge status={item.evaluationStatus || item.status} />
                           {item.evaluationReason && (
-                            <span className="block text-[10.5px] text-text-low mt-0.5 max-w-[180px] truncate mx-auto">
+                            <span className="block text-[9px] text-text-low mt-0.5 max-w-[180px] truncate mx-auto">
                               {item.evaluationReason}
                             </span>
                           )}
-                          {standards.length > 0 && (() => {
-                            const liveEval = getLiveEvaluation('air_limbah', item, standards, internalThresholds);
-                            if (!liveEval.isStale) return null;
-                            return (
-                              <span
-                                className="block text-[10.5px] text-neon-amber font-semibold mt-0.5 max-w-[190px] truncate mx-auto"
-                                title={`Evaluasi tersimpan: ${liveEval.storedConclusion} → Evaluasi baku mutu saat ini: ${liveEval.live.overall}`}
-                              >
-                                Baku mutu diperbarui · Live: {liveEval.live.overall}
-                              </span>
-                            );
-                          })()}
                         </td>
                         <td className="p-3.5 text-center pr-5">
                           <div className="flex items-center justify-center gap-1.5">
@@ -2097,21 +1765,6 @@ export default function MonitoringView({
                 </table>
               )}
             </div>
-            {onLoadOlderWastewater && hasMoreOlderWastewater && (
-              <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex items-center justify-between gap-3">
-                <span className="text-[11px] text-text-low">
-                  Tampilan awal memuat 12 bulan terakhir. Muat data historis sebelum periode tersebut jika diperlukan.
-                </span>
-                <button
-                  type="button"
-                  disabled={isLoadingOlder}
-                  onClick={onLoadOlderWastewater}
-                  className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
-                >
-                  {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -2170,7 +1823,7 @@ export default function MonitoringView({
                   {formatStandardLimitDisplay(activeSurfaceStds.fe)}
                 </p>
                 {activeSurfaceStds.fe?.verificationStatus !== 'Terverifikasi' ? (
-                  <span className="inline-block text-[10.5px] px-1.5 py-0.5 rounded bg-neon-amber/15 text-neon-amber border border-neon-amber/30 font-semibold mt-0.5">
+                  <span className="inline-block text-[9px] px-1.5 py-0.5 rounded bg-neon-amber/15 text-neon-amber border border-neon-amber/30 font-semibold mt-0.5">
                     Perlu verifikasi manual
                   </span>
                 ) : (
@@ -2183,7 +1836,7 @@ export default function MonitoringView({
                   {formatStandardLimitDisplay(activeSurfaceStds.mn)}
                 </p>
                 {activeSurfaceStds.mn?.verificationStatus !== 'Terverifikasi' ? (
-                  <span className="inline-block text-[10.5px] px-1.5 py-0.5 rounded bg-neon-amber/15 text-neon-amber border border-neon-amber/30 font-semibold mt-0.5">
+                  <span className="inline-block text-[9px] px-1.5 py-0.5 rounded bg-neon-amber/15 text-neon-amber border border-neon-amber/30 font-semibold mt-0.5">
                     Perlu verifikasi manual
                   </span>
                 ) : (
@@ -2435,7 +2088,7 @@ export default function MonitoringView({
                   </label>
                   <input type="text" inputMode="decimal" required placeholder="cth: 0.15" value={swFeStr} onChange={(e) => setSwFeStr(e.target.value)} className="w-full px-3 py-2 text-xs font-mono" />
                   {activeSurfaceStds.fe?.verificationStatus !== 'Terverifikasi' && (
-                    <span className="text-[10.5px] text-neon-amber block mt-0.5">Perlu verifikasi manual</span>
+                    <span className="text-[9px] text-neon-amber block mt-0.5">Perlu verifikasi manual</span>
                   )}
                 </div>
                 <div>
@@ -2444,7 +2097,7 @@ export default function MonitoringView({
                   </label>
                   <input type="text" inputMode="decimal" required placeholder="cth: 0.04" value={swMnStr} onChange={(e) => setSwMnStr(e.target.value)} className="w-full px-3 py-2 text-xs font-mono" />
                   {activeSurfaceStds.mn?.verificationStatus !== 'Terverifikasi' && (
-                    <span className="text-[10.5px] text-neon-amber block mt-0.5">Perlu verifikasi manual</span>
+                    <span className="text-[9px] text-neon-amber block mt-0.5">Perlu verifikasi manual</span>
                   )}
                 </div>
               </div>
@@ -2454,7 +2107,7 @@ export default function MonitoringView({
                   const unitChoices = pk === 'ph' ? ['-'] : ['mg/L', 'g/L', 'µg/L', 'ppm'];
                   return (
                     <div key={pk} className="flex items-center gap-1.5">
-                      <span className="text-[10.5px] text-text-low uppercase font-mono">{pk}:</span>
+                      <span className="text-[9px] text-text-low uppercase font-mono">{pk}:</span>
                       <select
                         aria-label={`Satuan ${pk} air permukaan`}
                         value={swUnitMap[pk] || '-'}
@@ -2490,13 +2143,6 @@ export default function MonitoringView({
                 {surfaceEval.evaluationReason}
               </div>
 
-              {surfaceFormError && (
-                <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-neon-red text-xs flex items-start gap-2 font-medium">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{surfaceFormError}</span>
-                </div>
-              )}
-
               <div className="flex justify-end gap-2 pt-2">
                 <button
                   type="button"
@@ -2510,18 +2156,14 @@ export default function MonitoringView({
                 </button>
                 <button
                   type="submit"
-                  disabled={isSurfaceSubmitting}
+                  disabled={!areAllSurfaceNumbersValid || !swOfficer.trim()}
                   className={`px-5 py-2 rounded-xl text-xs ${
-                    isSurfaceSubmitting
+                    !areAllSurfaceNumbersValid || !swOfficer.trim()
                       ? 'bg-bg-2 text-text-low border border-border-subtle cursor-not-allowed opacity-60 font-bold'
                       : 'neon-btn-primary cursor-pointer'
                   }`}
                 >
-                  {isSurfaceSubmitting
-                    ? 'Menyimpan...'
-                    : editingSurfaceWaterId
-                      ? 'Perbarui Data Air Permukaan'
-                      : 'Simpan Data Air Permukaan'}
+                  {editingSurfaceWaterId ? 'Perbarui Data Air Permukaan' : 'Simpan Data Air Permukaan'}
                 </button>
               </div>
             </form>
@@ -2570,7 +2212,7 @@ export default function MonitoringView({
                       return (
                         <tr key={item.id}>
                           <td className="p-3.5 pl-5 font-mono tabular-nums">
-                            <span className="text-text-low block text-[10.5px]">{item.id}</span>
+                            <span className="text-text-low block text-[9px]">{item.id}</span>
                             <span className="font-semibold text-text-hi">{item.date}</span>
                           </td>
                           <td className="p-3.5">
@@ -2579,7 +2221,7 @@ export default function MonitoringView({
                               <span className="text-[10px] text-text-mid">
                                 {item.officer} • {item.monitoringType || 'Harian'}
                               </span>
-                              <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 font-mono">
+                              <span className="text-[9px] px-1.5 py-0.5 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 font-mono">
                                 Kelas {item.kelasAir || 'II'}
                               </span>
                             </div>
@@ -2656,7 +2298,7 @@ export default function MonitoringView({
                           >
                             <span>{formatLocaleNumberStrict(item.fe, 1, 3)}</span>
                             {feEval.verificationStatus === 'Perlu verifikasi' && (
-                              <span className="block text-[10.5px] font-sans font-semibold text-neon-amber">
+                              <span className="block text-[9px] font-sans font-semibold text-neon-amber">
                                 Perlu verifikasi
                               </span>
                             )}
@@ -2670,25 +2312,13 @@ export default function MonitoringView({
                           >
                             <span>{formatLocaleNumberStrict(item.mn, 1, 3)}</span>
                             {mnEval.verificationStatus === 'Perlu verifikasi' && (
-                              <span className="block text-[10.5px] font-sans font-semibold text-neon-amber">
+                              <span className="block text-[9px] font-sans font-semibold text-neon-amber">
                                 Perlu verifikasi
                               </span>
                             )}
                           </td>
                           <td className="p-3.5 text-center" title={item.evaluationReason || undefined}>
-                            <StatusBadge status={item.evaluationStatus || item.status || 'Menunggu evaluasi server'} />
-                            {standards.length > 0 && (() => {
-                              const liveEval = getLiveEvaluation('air_permukaan', item, standards, internalThresholds);
-                              if (!liveEval.isStale) return null;
-                              return (
-                                <span
-                                  className="block text-[10.5px] text-neon-amber font-semibold mt-0.5 max-w-[190px] truncate mx-auto"
-                                  title={`Evaluasi tersimpan: ${liveEval.storedConclusion} → Evaluasi baku mutu saat ini: ${liveEval.live.overall}`}
-                                >
-                                  Baku mutu diperbarui · Live: {liveEval.live.overall}
-                                </span>
-                              );
-                            })()}
+                            <StatusBadge status={item.evaluationStatus || item.status} />
                           </td>
                           <td className="p-3.5 text-center pr-5">
                             <div className="flex items-center justify-center gap-1.5">
@@ -2723,21 +2353,6 @@ export default function MonitoringView({
                 </table>
               )}
             </div>
-            {onLoadOlderSurfaceWater && hasMoreOlderSurfaceWater && (
-              <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex items-center justify-between gap-3">
-                <span className="text-[11px] text-text-low">
-                  Tampilan awal memuat 12 bulan terakhir.
-                </span>
-                <button
-                  type="button"
-                  disabled={isLoadingOlder}
-                  onClick={onLoadOlderSurfaceWater}
-                  className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
-                >
-                  {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -2933,13 +2548,6 @@ export default function MonitoringView({
                 </div>
               </div>
 
-              {rainFormError && (
-                <div className="mb-3 p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-neon-red text-xs flex items-start gap-2 font-medium">
-                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
-                  <span>{rainFormError}</span>
-                </div>
-              )}
-
               <div className="flex items-center justify-end gap-3.5 pt-3 border-t border-border-subtle">
                 <button
                   id="rain-form-cancel"
@@ -2947,19 +2555,13 @@ export default function MonitoringView({
                   onClick={() => {
                     setShowRainForm(false);
                     setEditingRainId(null);
-                    setRainFormError(null);
                   }}
                   className="px-4 py-2 text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
                 >
                   Batal
                 </button>
-                <button
-                  id="rain-form-submit"
-                  type="submit"
-                  disabled={isRainSubmitting}
-                  className="neon-btn-primary px-5 py-2.5 text-xs rounded-xl cursor-pointer disabled:opacity-50"
-                >
-                  {isRainSubmitting ? 'Menyimpan...' : editingRainId ? 'Update Records' : 'Simpan Records'}
+                <button id="rain-form-submit" type="submit" className="neon-btn-primary px-5 py-2.5 text-xs rounded-xl cursor-pointer">
+                  {editingRainId ? 'Update Records' : 'Simpan Records'}
                 </button>
               </div>
             </form>
@@ -2998,7 +2600,7 @@ export default function MonitoringView({
                     {filteredRain.map((item) => (
                       <tr key={item.id}>
                         <td className="p-3.5 pl-5 font-mono tabular-nums">
-                          <span className="text-text-low block text-[10.5px]">{item.id}</span>
+                          <span className="text-text-low block text-[9px]">{item.id}</span>
                           <span className="font-semibold text-text-hi">{item.date}</span>
                         </td>
                         <td className="p-3.5">
@@ -3072,21 +2674,6 @@ export default function MonitoringView({
                 </table>
               )}
             </div>
-            {onLoadOlderRainfall && hasMoreOlderRainfall && (
-              <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex items-center justify-between gap-3">
-                <span className="text-[11px] text-text-low">
-                  Tampilan awal memuat 12 bulan terakhir.
-                </span>
-                <button
-                  type="button"
-                  disabled={isLoadingOlder}
-                  onClick={onLoadOlderRainfall}
-                  className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
-                >
-                  {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
-                </button>
-              </div>
-            )}
           </div>
         </div>
       )}
@@ -3097,20 +2684,6 @@ export default function MonitoringView({
         onClose={() => setShowLocationModal(false)}
         locations={locations}
         canManage={isSuperintendent(userProfile)}
-        onLocationUpdated={(updated, prevCode) => {
-          const prevLoc = locations.find((l) => l.id === updated.id);
-          const isSelected =
-            (wLocationId && updated.id === wLocationId) ||
-            wLocationCode === prevCode;
-          if (isSelected) {
-            setWLocationId(updated.id);
-            setWLocationCode(updated.code);
-            setWLoc(`${updated.name} (${updated.code})`);
-            if (!wSource.trim() || (prevLoc && wSource === prevLoc.defaultSource)) {
-              setWSource(updated.defaultSource);
-            }
-          }
-        }}
       />
 
       {/* Modal Kelola Baku Mutu Lingkungan & Ambang Internal */}
@@ -3124,28 +2697,20 @@ export default function MonitoringView({
       />
 
       {/* Modal Lazy Preview Foto Evidence Sampling */}
-      <Modal
-        isOpen={Boolean(photoPreviewItem)}
-        onClose={() => {
-          setPhotoPreviewItem(null);
-          setPhotoPreviewDoc(null);
-        }}
-        titleId="mon-photo-preview-title"
-        maxWidthClass="max-w-lg"
-        panelClassName="overflow-hidden text-left"
-      >
-        {photoPreviewItem && (
-          <>
+      {photoPreviewItem && (
+        <ModalPortal>
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm animate-fade-in">
+            <div className="glass-panel rounded-2xl w-full max-w-lg overflow-hidden text-left animate-slide-up">
               <div className="px-5 py-3.5 border-b border-border-subtle flex items-center justify-between bg-bg-2/70">
                 <div className="flex items-center gap-2">
                   <div className="w-7 h-7 rounded-lg bg-neon-cyan/10 border border-neon-cyan/30 flex items-center justify-center text-neon-cyan">
                     <Camera className="w-3.5 h-3.5" />
                   </div>
                   <div>
-                    <h3 id="mon-photo-preview-title" className="text-xs font-bold text-text-hi font-heading">
+                    <h3 className="text-xs font-bold text-text-hi font-heading">
                       Evidence Foto Sampling: {photoPreviewItem.location}
                     </h3>
-                    <p className="text-[10.5px] text-text-mid font-mono">
+                    <p className="text-[10px] text-text-mid font-mono">
                       {photoPreviewItem.date}{' '}
                       {photoPreviewItem.sampleTime ? `• ${photoPreviewItem.sampleTime} WITA` : ''}
                     </p>
@@ -3153,13 +2718,11 @@ export default function MonitoringView({
                 </div>
                 <button
                   type="button"
-                  aria-label="Tutup pratinjau foto"
-                  title="Tutup (Esc)"
                   onClick={() => {
                     setPhotoPreviewItem(null);
                     setPhotoPreviewDoc(null);
                   }}
-                  className="p-2 min-w-10 min-h-10 flex items-center justify-center rounded-lg text-text-mid hover:text-text-hi cursor-pointer"
+                  className="p-1 rounded-lg text-text-mid hover:text-text-hi cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -3171,38 +2734,33 @@ export default function MonitoringView({
                     <Loader2 className="w-6 h-6 animate-spin text-neon-cyan" />
                     <span className="text-xs">Memuat foto resolusi penuh dari cloud...</span>
                   </div>
-                ) : (photoPreviewDoc?.downloadUrl || photoPreviewDoc?.dataUrl) ? (
+                ) : photoPreviewDoc?.dataUrl ? (
                   <div className="space-y-3">
                     <div className="w-full max-h-[380px] rounded-xl overflow-hidden bg-black flex items-center justify-center border border-border-neon">
                       <img
-                        src={photoPreviewDoc.downloadUrl || photoPreviewDoc.dataUrl}
+                        src={photoPreviewDoc.dataUrl}
                         alt="Evidence Sampling"
                         className="max-h-[380px] w-auto object-contain"
                       />
                     </div>
                     <div className="bg-bg-2/70 p-3 rounded-xl border border-border-subtle grid grid-cols-2 gap-2 text-[11px] text-text-mid">
                       <div>
-                        <span className="text-text-low block text-[10.5px] uppercase font-bold">Petugas</span>
+                        <span className="text-text-low block text-[9px] uppercase font-bold">Petugas</span>
                         <span className="font-semibold text-text-hi">{photoPreviewItem.officer}</span>
                       </div>
                       <div>
-                        <span className="text-text-low block text-[10.5px] uppercase font-bold">Cuaca</span>
+                        <span className="text-text-low block text-[9px] uppercase font-bold">Cuaca</span>
                         <span>{photoPreviewItem.weather || 'Tidak dicatat'}</span>
                       </div>
                       <div>
-                        <span className="text-text-low block text-[10.5px] uppercase font-bold">Resolusi Asli</span>
+                        <span className="text-text-low block text-[9px] uppercase font-bold">Resolusi Asli</span>
                         <span className="font-mono">
                           {photoPreviewDoc.width} × {photoPreviewDoc.height} px
                         </span>
                       </div>
                       <div>
-                        <span className="text-text-low block text-[10.5px] uppercase font-bold">Ukuran Data</span>
-                        <span className="font-mono">
-                          {Math.max(
-                            1,
-                            Math.round((photoPreviewDoc.sizeBytes || (photoPreviewDoc.dataUrl || '').length) / 1024)
-                          )} KB
-                        </span>
+                        <span className="text-text-low block text-[9px] uppercase font-bold">Ukuran Data</span>
+                        <span className="font-mono">{Math.round(photoPreviewDoc.dataUrl.length / 1024)} KB</span>
                       </div>
                     </div>
                   </div>
@@ -3225,21 +2783,19 @@ export default function MonitoringView({
                   Tutup
                 </button>
               </div>
-          </>
-        )}
-      </Modal>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
 
-      <Modal
-        isOpen={Boolean(deleteConfirm)}
-        onClose={() => { if (!isDeleting) setDeleteConfirm(null); }}
-        id="delete-confirm-modal-mon"
-        titleId="mon-delete-title"
-        maxWidthClass="max-w-sm"
-        panelClassName="rounded-3xl p-6 text-left"
-      >
-        {deleteConfirm && (
-          <>
-              <h3 id="mon-delete-title" className="text-sm font-bold text-text-hi flex items-center gap-2 font-heading">
+      {deleteConfirm && (
+        <ModalPortal>
+          <div
+            id="delete-confirm-modal-mon"
+            className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-fade-in"
+          >
+            <div className="glass-panel rounded-3xl p-6 max-w-sm w-full text-text-hi text-left">
+              <h3 className="text-sm font-bold text-text-hi flex items-center gap-2 font-heading">
                 <span className="p-1.5 rounded-lg bg-neon-red/10 text-neon-red border border-neon-red/30">
                   <Trash2 size={16} />
                 </span>
@@ -3249,19 +2805,16 @@ export default function MonitoringView({
               <div className="flex justify-end gap-2 mt-5">
                 <button
                   type="button"
-                  disabled={isDeleting}
                   onClick={() => setDeleteConfirm(null)}
-                  className="px-3.5 py-2 rounded-xl text-xs bg-bg-2 border border-border-neon text-text-mid hover:text-text-hi font-bold transition-colors cursor-pointer disabled:opacity-50"
+                  className="px-3.5 py-2 rounded-xl text-xs bg-bg-2 border border-border-neon text-text-mid hover:text-text-hi font-bold transition-colors cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="button"
-                  disabled={isDeleting}
                   onClick={async () => {
-                    if (isDeleting) return;
                     const { id, type } = deleteConfirm;
-                    setIsDeleting(true);
+                    setDeleteConfirm(null);
                     try {
                       if (type === 'water') {
                         await onDeleteWastewater(id);
@@ -3270,21 +2823,19 @@ export default function MonitoringView({
                       } else {
                         await onDeleteRainfall(id);
                       }
-                      setDeleteConfirm(null);
                     } catch (err: any) {
-                      triggerToast('Gagal menghapus data: ' + (err?.message || 'Terjadi kesalahan'), 'error');
-                    } finally {
-                      setIsDeleting(false);
+                      triggerToast('Gagal menghapus data: ' + err.message, 'error');
                     }
                   }}
-                  className="neon-btn-danger px-3.5 py-2 rounded-xl text-xs transition-colors cursor-pointer disabled:opacity-50"
+                  className="neon-btn-danger px-3.5 py-2 rounded-xl text-xs transition-colors cursor-pointer"
                 >
-                  {isDeleting ? 'Menghapus...' : 'Hapus'}
+                  Hapus
                 </button>
               </div>
-          </>
-        )}
-      </Modal>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
     </div>
   );
 }

@@ -4,7 +4,7 @@
  */
 
 import React, { useState } from 'react';
-import Modal from './Modal';
+import ModalPortal from './ModalPortal';
 import { WqLocation } from '../types';
 import { wqLocationService } from '../services/wqLocationService';
 import { MapPin, Plus, X, Edit2, CheckCircle2, XCircle, AlertCircle } from 'lucide-react';
@@ -15,7 +15,6 @@ interface WqLocationModalProps {
   onClose: () => void;
   locations: WqLocation[];
   canManage: boolean;
-  onLocationUpdated?: (updated: WqLocation, previousCode: string) => void;
 }
 
 export default function WqLocationModal({
@@ -23,7 +22,6 @@ export default function WqLocationModal({
   onClose,
   locations,
   canManage,
-  onLocationUpdated,
 }: WqLocationModalProps) {
   const [showAddForm, setShowAddForm] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -38,16 +36,15 @@ export default function WqLocationModal({
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Edit fields
-  const [editCode, setEditCode] = useState('');
   const [editName, setEditName] = useState('');
   const [editSource, setEditSource] = useState('');
   const [editDocSuffix, setEditDocSuffix] = useState('');
   const [editKelasAir, setEditKelasAir] = useState<'I' | 'II' | 'III' | 'IV'>('II');
 
+  if (!isOpen) return null;
+
   const handleStartEdit = (loc: WqLocation) => {
-    setErrorMsg(null);
     setEditingId(loc.id);
-    setEditCode(loc.code);
     setEditName(loc.name);
     setEditSource(loc.defaultSource);
     setEditDocSuffix(loc.docSuffix || '');
@@ -55,43 +52,14 @@ export default function WqLocationModal({
   };
 
   const handleSaveEdit = async (id: string) => {
-    if (!canManage || isSubmitting) return;
-    setErrorMsg(null);
-    const cleanCode = editCode.trim().toUpperCase();
-    const cleanName = editName.trim();
-    const cleanSource = editSource.trim();
-
-    if (cleanCode.length < 2 || cleanCode.length > 20) {
-      setErrorMsg('Kode / ID titik wajib 2–20 karakter.');
-      return;
-    }
-    if (cleanName.length < 3) {
-      setErrorMsg('Nama titik sampling minimal 3 karakter.');
-      return;
-    }
-    if (cleanSource.length < 2) {
-      setErrorMsg('Sumber air limbah default minimal 2 karakter.');
-      return;
-    }
-    if (locations.some((l) => l.id !== id && l.code.trim().toUpperCase() === cleanCode)) {
-      setErrorMsg(`Kode titik ${cleanCode} sudah digunakan oleh lokasi lain.`);
-      return;
-    }
-
     try {
       setIsSubmitting(true);
-      const updatedFields = {
-        code: cleanCode,
-        name: cleanName,
-        defaultSource: cleanSource,
+      await wqLocationService.update(id, {
+        name: editName.trim(),
+        defaultSource: editSource.trim(),
         docSuffix: editDocSuffix.trim(),
         kelasAir: editKelasAir,
-      };
-      const existingLoc = locations.find((l) => l.id === id);
-      await wqLocationService.update(id, updatedFields);
-      if (existingLoc && onLocationUpdated) {
-        onLocationUpdated({ ...existingLoc, ...updatedFields }, existingLoc.code);
-      }
+      });
       setEditingId(null);
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal mengubah titik sampling.');
@@ -101,43 +69,26 @@ export default function WqLocationModal({
   };
 
   const handleToggleActive = async (loc: WqLocation) => {
-    if (!canManage || isSubmitting) return;
-    setErrorMsg(null);
     try {
-      setIsSubmitting(true);
       await wqLocationService.update(loc.id, {
         isActive: !loc.isActive,
       });
     } catch (err: any) {
       setErrorMsg(err.message || 'Gagal mengubah status keaktifan.');
-    } finally {
-      setIsSubmitting(false);
     }
   };
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canManage || isSubmitting) return;
     setErrorMsg(null);
 
     const cleanCode = code.trim().toUpperCase();
-    const cleanName = name.trim();
-    const cleanSource = defaultSource.trim();
-
-    if (cleanCode.length < 2 || cleanCode.length > 20) {
-      setErrorMsg('Kode / ID titik wajib 2–20 karakter.');
-      return;
-    }
-    if (cleanName.length < 3) {
-      setErrorMsg('Nama titik sampling minimal 3 karakter.');
-      return;
-    }
-    if (cleanSource.length < 2) {
-      setErrorMsg('Sumber air limbah default minimal 2 karakter.');
+    if (!cleanCode) {
+      setErrorMsg('Kode titik sampling wajib diisi.');
       return;
     }
 
-    if (locations.some((l) => l.code.trim().toUpperCase() === cleanCode)) {
+    if (locations.some((l) => l.code.toUpperCase() === cleanCode)) {
       setErrorMsg(`Titik sampling dengan kode ${cleanCode} sudah terdaftar.`);
       return;
     }
@@ -168,13 +119,9 @@ export default function WqLocationModal({
   };
 
   return (
-    <Modal
-      isOpen={isOpen}
-      onClose={onClose}
-      titleId="wq-location-modal-title"
-      maxWidthClass="max-w-2xl"
-      panelClassName="flex flex-col overflow-hidden text-left shadow-2xl"
-    >
+    <ModalPortal>
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-bg-0/75 backdrop-blur-md animate-fade-in">
+        <div className="glass-panel rounded-2xl shadow-2xl border border-border-neon w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden text-left">
           {/* Header */}
           <div className="px-6 py-4 border-b border-border-subtle flex items-center justify-between bg-bg-2/60">
             <div className="flex items-center gap-2.5">
@@ -182,7 +129,7 @@ export default function WqLocationModal({
                 <MapPin className="w-4 h-4" />
               </div>
               <div>
-                <h3 id="wq-location-modal-title" className="text-sm font-bold text-text-hi font-heading">
+                <h3 className="text-sm font-bold text-text-hi font-heading">
                   Kelola Master Titik Sampling Air Limbah
                 </h3>
                 <p className="text-[11px] text-text-mid">
@@ -191,11 +138,8 @@ export default function WqLocationModal({
               </div>
             </div>
             <button
-              type="button"
-              aria-label="Tutup kelola titik sampling"
-              title="Tutup (Esc)"
               onClick={onClose}
-              className="p-2 min-w-10 min-h-10 flex items-center justify-center rounded-lg text-text-low hover:text-text-hi hover:bg-bg-2 transition-colors cursor-pointer"
+              className="p-1.5 rounded-lg text-text-low hover:text-text-hi hover:bg-bg-2 transition-colors cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -219,10 +163,7 @@ export default function WqLocationModal({
                 {!showAddForm && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setErrorMsg(null);
-                      setShowAddForm(true);
-                    }}
+                    onClick={() => setShowAddForm(true)}
                     className="neon-btn-primary px-3 py-1.5 rounded-xl text-xs flex items-center gap-1.5 cursor-pointer"
                   >
                     <Plus className="w-4 h-4" />
@@ -362,48 +303,31 @@ export default function WqLocationModal({
                     >
                       {isEditingThis ? (
                         <div className="space-y-2">
-                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
+                          <div className="grid grid-cols-1 sm:grid-cols-4 gap-2">
                             <div>
-                              <label className="text-[10px] text-text-low font-bold block mb-0.5 uppercase">
-                                Kode / ID Titik *
-                              </label>
-                              <input
-                                id={`wq-edit-code-${loc.id}`}
-                                type="text"
-                                required
-                                maxLength={20}
-                                placeholder="MEA-01"
-                                value={editCode}
-                                onChange={(e) => setEditCode(e.target.value.toUpperCase())}
-                                className="w-full px-2 py-1 text-xs font-mono uppercase"
-                              />
-                            </div>
-                            <div>
-                              <label className="text-[10px] text-text-low font-bold block mb-0.5 uppercase">
-                                Nama Titik *
+                              <label className="text-[10px] text-text-low font-bold block mb-0.5">
+                                Nama Titik
                               </label>
                               <input
                                 type="text"
-                                required
                                 value={editName}
                                 onChange={(e) => setEditName(e.target.value)}
                                 className="w-full px-2 py-1 text-xs"
                               />
                             </div>
                             <div>
-                              <label className="text-[10px] text-text-low font-bold block mb-0.5 uppercase">
-                                Sumber Default *
+                              <label className="text-[10px] text-text-low font-bold block mb-0.5">
+                                Sumber Default
                               </label>
                               <input
                                 type="text"
-                                required
                                 value={editSource}
                                 onChange={(e) => setEditSource(e.target.value)}
                                 className="w-full px-2 py-1 text-xs"
                               />
                             </div>
                             <div>
-                              <label className="text-[10px] text-text-low font-bold block mb-0.5 uppercase">
+                              <label className="text-[10px] text-text-low font-bold block mb-0.5">
                                 Suffix Dokumen
                               </label>
                               <input
@@ -414,7 +338,7 @@ export default function WqLocationModal({
                               />
                             </div>
                             <div>
-                              <label className="text-[10px] text-text-low font-bold block mb-0.5 uppercase">
+                              <label className="text-[10px] text-text-low font-bold block mb-0.5">
                                 Kelas Air
                               </label>
                               <select
@@ -429,19 +353,10 @@ export default function WqLocationModal({
                               </select>
                             </div>
                           </div>
-                          {editCode.trim().toUpperCase() !== loc.code.trim().toUpperCase() && (
-                            <p className="text-[10.5px] text-neon-amber">
-                              Kode titik akan diperbarui dari <span className="font-mono font-bold">{loc.code}</span> ke{' '}
-                              <span className="font-mono font-bold">{editCode.trim().toUpperCase() || '-'}</span> untuk form input &amp; master lokasi.
-                            </p>
-                          )}
                           <div className="flex justify-end gap-2 pt-1">
                             <button
                               type="button"
-                              onClick={() => {
-                                setErrorMsg(null);
-                                setEditingId(null);
-                              }}
+                              onClick={() => setEditingId(null)}
                               className="px-2.5 py-1 text-xs text-text-mid hover:text-text-hi cursor-pointer"
                             >
                               Batal
@@ -452,7 +367,7 @@ export default function WqLocationModal({
                               onClick={() => handleSaveEdit(loc.id)}
                               className="neon-btn-primary px-3 py-1 rounded text-xs cursor-pointer"
                             >
-                              {isSubmitting ? 'Menyimpan...' : 'Simpan'}
+                              Simpan
                             </button>
                           </div>
                         </div>
@@ -487,23 +402,20 @@ export default function WqLocationModal({
                               <button
                                 type="button"
                                 onClick={() => handleStartEdit(loc)}
-                                className="p-2 min-w-9 min-h-9 flex items-center justify-center rounded-lg text-text-mid hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors cursor-pointer"
+                                className="p-1.5 rounded-lg text-text-mid hover:text-neon-cyan hover:bg-neon-cyan/10 transition-colors cursor-pointer"
                                 title="Ubah Titik"
-                                aria-label={`Ubah titik ${loc.code}`}
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
                               <button
                                 type="button"
-                                disabled={isSubmitting}
                                 onClick={() => handleToggleActive(loc)}
-                                className={`p-2 min-w-9 min-h-9 flex items-center justify-center rounded-lg transition-colors cursor-pointer disabled:opacity-50 ${
+                                className={`p-1.5 rounded-lg transition-colors cursor-pointer ${
                                   loc.isActive
                                     ? 'text-neon-red hover:bg-neon-red/15'
                                     : 'text-neon-green hover:bg-neon-green/15'
                                 }`}
                                 title={loc.isActive ? 'Nonaktifkan Titik' : 'Aktifkan Titik'}
-                                aria-label={loc.isActive ? `Nonaktifkan titik ${loc.code}` : `Aktifkan titik ${loc.code}`}
                               >
                                 {loc.isActive ? (
                                   <XCircle className="w-3.5 h-3.5" />
@@ -532,6 +444,8 @@ export default function WqLocationModal({
               Tutup
             </button>
           </div>
-    </Modal>
+        </div>
+      </div>
+    </ModalPortal>
   );
 }

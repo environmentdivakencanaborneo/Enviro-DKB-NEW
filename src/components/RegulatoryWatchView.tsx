@@ -5,7 +5,6 @@ import { regulatoryService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
 import { triggerToast } from '../utils/errorHandler';
-import { isValidCalendarDate } from '../utils/validation';
 import { 
   BookOpen, Plus, Search, Download, 
   Trash2, Edit, X,
@@ -75,9 +74,6 @@ export default function RegulatoryWatchView({
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [changeReason, setChangeReason] = useState('');
-  const [formError, setFormError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const [formData, setFormData] = useState<Partial<RegulatoryWatchData>>({
     source: 'KLH/BPLH',
@@ -116,73 +112,12 @@ export default function RegulatoryWatchView({
 
   const handleSave = async () => {
     if (!canEdit) return onUnauthorizedAction("Simpan Regulasi");
-    if (isSubmitting) return;
-    setFormError(null);
-
-    const regulationNo = (formData.regulationNo || '').trim();
-    const about = (formData.about || '').trim();
-    const implication = (formData.implication || '').trim();
-    const source = (formData.source || 'KLH/BPLH').trim();
-    const enactedDate = (formData.enactedDate || '').trim();
-    const promulgatedDate = (formData.promulgatedDate || '').trim();
-    const effectiveDate = (formData.effectiveDate || '').trim();
-    const sourceUrl = (formData.officialSourceUrl || formData.link || '').trim();
-
-    if (source.length < 2 || regulationNo.length < 2 || about.length < 3 || implication.length < 3) {
-      const msg = 'Kategori sumber, nomor peraturan (min. 2 karakter), perihal (min. 3 karakter), dan implikasi (min. 3 karakter) wajib diisi.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (enactedDate && !isValidCalendarDate(enactedDate)) {
-      const msg = 'Tanggal penetapan harus berupa tanggal kalender yang valid.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (promulgatedDate && !isValidCalendarDate(promulgatedDate)) {
-      const msg = 'Tanggal pengundangan harus berupa tanggal kalender yang valid.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (effectiveDate && !isValidCalendarDate(effectiveDate)) {
-      const msg = 'Tanggal mulai berlaku harus berupa tanggal kalender yang valid.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (sourceUrl && !/^https?:\/\//i.test(sourceUrl)) {
-      const msg = 'Tautan sumber resmi JDIH harus diawali http:// atau https://.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-
-    const {
-      id: _id,
-      createdAt: _ca,
-      createdBy: _cb,
-      updatedAt: _ua,
-      updatedBy: _ub,
-      metadataHistory: _mh,
-      ...rest
-    } = formData as any;
-
+    
     try {
-      setIsSubmitting(true);
       const payload: Partial<RegulatoryWatchData> = {
-        ...rest,
-        source,
-        regulationNo,
-        about,
-        implication,
-        enactedDate: enactedDate || undefined,
-        promulgatedDate: promulgatedDate || undefined,
-        effectiveDate: effectiveDate || undefined,
-        issueDate: enactedDate || formData.issueDate || '',
-        officialSourceUrl: sourceUrl || undefined,
-        link: sourceUrl || undefined,
+        ...formData,
+        issueDate: formData.enactedDate || formData.issueDate || '',
+        officialSourceUrl: formData.officialSourceUrl || formData.link || undefined,
       };
       if (editingId) {
         await regulatoryService.update(editingId, payload, changeReason.trim() || undefined);
@@ -194,28 +129,19 @@ export default function RegulatoryWatchView({
       setFormOpen(false);
       setEditingId(null);
       setChangeReason('');
-      setFormError(null);
     } catch (error: any) {
-      const msg = "Gagal menyimpan data: " + (error?.message || 'Terjadi kesalahan');
-      setFormError(msg);
-      triggerToast(msg, "error");
-    } finally {
-      setIsSubmitting(false);
+      triggerToast("Gagal menyimpan data: " + error.message, "error");
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!allowedDelete) return onUnauthorizedAction("Hapus Data Regulasi");
-    if (isDeleting) return;
     try {
-      setIsDeleting(true);
       await regulatoryService.delete(id);
       triggerToast("Data regulasi berhasil dihapus.", "success");
       setDeleteConfirm(null);
     } catch (e: any) {
-      triggerToast("Gagal menghapus: " + (e?.message || 'Error'), "error");
-    } finally {
-      setIsDeleting(false);
+      triggerToast("Gagal menghapus: " + e.message, "error");
     }
   };
 
@@ -303,7 +229,6 @@ export default function RegulatoryWatchView({
                 if (!canEdit) return onUnauthorizedAction("Tambah Pemantauan Regulasi");
                 setEditingId(null);
                 setChangeReason('');
-                setFormError(null);
                 setFormData({
                   source: 'KLH/BPLH',
                   issuer: '',
@@ -465,7 +390,6 @@ export default function RegulatoryWatchView({
                         if (!canEdit) return onUnauthorizedAction("Edit Regulasi");
                         setEditingId(item.id);
                         setChangeReason('');
-                        setFormError(null);
                         setFormData(item);
                         setFormOpen(true);
                       }}
@@ -629,21 +553,15 @@ export default function RegulatoryWatchView({
                     </div>
                   )}
 
-                  {formError && (
-                    <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/40 text-xs text-neon-red font-medium">
-                      {formError}
-                    </div>
-                  )}
-
                 </div>
                 <div className="p-4 bg-bg-2/60 border-t border-border-neon flex justify-end gap-2 shrink-0">
                   <button onClick={() => setFormOpen(false)} className="px-4 py-2 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-1 hover:bg-bg-2 border border-border-subtle rounded-xl transition-colors cursor-pointer">Batal</button>
                   <button 
                     onClick={handleSave}
-                    disabled={isSubmitting}
+                    disabled={!formData.regulationNo || !formData.about || !formData.implication}
                     className="px-4 py-2 text-xs neon-btn-primary disabled:opacity-50 rounded-xl transition-all cursor-pointer"
                   >
-                    {isSubmitting ? 'Menyimpan...' : 'Simpan Regulasi'}
+                    Simpan Regulasi
                   </button>
                 </div>
               </div>
@@ -662,8 +580,8 @@ export default function RegulatoryWatchView({
                 </h3>
                 <p className="text-xs text-text-mid mt-3">{deleteConfirm.message}</p>
                 <div className="flex gap-2 justify-end mt-5">
-                  <button type="button" disabled={isDeleting} onClick={() => setDeleteConfirm(null)} className="px-4 py-2 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-1 hover:bg-bg-2 border border-border-subtle rounded-xl cursor-pointer disabled:opacity-50">Batal</button>
-                  <button type="button" disabled={isDeleting} onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2 text-xs font-bold bg-neon-red/15 hover:bg-neon-red/25 text-neon-red border border-neon-red/45 rounded-xl cursor-pointer disabled:opacity-50">{isDeleting ? 'Menghapus...' : 'Hapus Permanen'}</button>
+                  <button onClick={() => setDeleteConfirm(null)} className="px-4 py-2 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-1 hover:bg-bg-2 border border-border-subtle rounded-xl cursor-pointer">Batal</button>
+                  <button onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2 text-xs font-bold bg-neon-red/15 hover:bg-neon-red/25 text-neon-red border border-neon-red/45 rounded-xl cursor-pointer">Hapus Permanen</button>
                 </div>
               </div>
             </div>

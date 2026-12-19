@@ -27,13 +27,9 @@ export const BACKUP_INVENTORY: CollectionInventoryItem[] = [
   { key: 'nursery', label: 'Inventaris Pembibitan', category: 'Operasional' },
   { key: 'nursery_stock_out', label: 'Penyaluran Bibit Nursery', category: 'Operasional' },
   { key: 'reclamation', label: 'Rencana Reklamasi & Jaminan', category: 'Operasional' },
-  { key: 'reclamation_assessments', label: 'Penilaian Keberhasilan Reklamasi', category: 'Operasional' },
-  { key: 'guarantee_obligations', label: 'Kewajiban Jaminan Reklamasi & Pascatambang', category: 'Kepatuhan & Evidence' },
   { key: 'topsoil_erosion', label: 'Topsoil & Pengendalian Erosi', category: 'Operasional' },
   { key: 'biodiversity', label: 'Keanekaragaman Hayati', category: 'Operasional' },
   { key: 'waste_b3', label: 'Logbook & Manifest Limbah B3', category: 'Operasional' },
-  { key: 'waste_storage_rules', label: 'Master Aturan Masa Simpan Limbah B3', category: 'Master & Regulasi' },
-  { key: 'tps_locations', label: 'Master Lokasi & Kapasitas TPS B3', category: 'Master & Regulasi' },
   { key: 'solid_waste', label: 'Sampah & Limbah Non-B3', category: 'Operasional' },
   { key: 'documents', label: 'Dokumen Izin & Agenda Kepatuhan', category: 'Kepatuhan & Evidence' },
   { key: 'pertek_slo', label: 'Register Pertek & SLO', category: 'Kepatuhan & Evidence' },
@@ -47,17 +43,17 @@ export const BACKUP_INVENTORY: CollectionInventoryItem[] = [
   { key: 'incidents', label: 'Insiden & Darurat Lingkungan', category: 'Operasional' },
   { key: 'costs', label: 'Anggaran & Biaya Lingkungan', category: 'Kepatuhan & Evidence' },
   { key: 'standards', label: 'Master Baku Mutu Dinamis', category: 'Master & Regulasi' },
-  { key: 'app_meta', label: 'Konfigurasi Ambang & Master Aplikasi', category: 'Master & Regulasi' },
+  { key: 'app_meta', label: 'Konfigurasi Ambang & Kriteria PROPER', category: 'Master & Regulasi' },
   { key: 'evidence_reports', label: 'Dokumen Evidence Harian & Bulanan', category: 'Kepatuhan & Evidence' },
+  { key: 'evidence_verify', label: 'Verifikasi QR Evidence Publik', category: 'Kepatuhan & Evidence' },
 ];
 
 export const BACKUP_COLLECTION_KEYS: string[] = BACKUP_INVENTORY.map((c) => c.key);
 
 /**
- * Koleksi identitas, keamanan, dan dokumen bukti bertanda tangan yang DIKECUALIKAN
- * dari pemulihan otomatis agar restore tidak dapat memanipulasi role Admin,
- * mengubah log audit immutable, memalsukan nomor counter sekuensial,
- * menimpa tanda tangan pengguna, atau menimpa bukti kepatuhan bertanda tangan.
+ * Koleksi identitas & keamanan sistem yang DIKECUALIKAN dari pemulihan otomatis
+ * agar restore tidak dapat memanipulasi role Admin, mengubah log audit immutable,
+ * memalsukan nomor counter sekuensial, atau menimpa tanda tangan pengguna.
  */
 export const RESTORE_EXCLUDED_COLLECTIONS = [
   'users',
@@ -67,6 +63,4 @@ export const RESTORE_EXCLUDED_COLLECTIONS = [
   'signatures',
   'notifications',
   'alerts',
-  'evidence_reports',
-  'evidence_verify',
 ] as const;

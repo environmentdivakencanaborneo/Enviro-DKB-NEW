@@ -9,7 +9,6 @@ import { ProperCriteriaItem, ProperCriteriaMaster, ProperRkabData } from '../typ
 import { properCriteriaService, properRkabService } from '../services/dbService';
 import { DEFAULT_PROPER_CRITERIA } from '../data/regulations';
 import { exportToExcel } from '../services/exportService';
-import { handleGlobalError } from '../utils/errorHandler';
 import {
   ResponsiveContainer,
   BarChart,
@@ -73,7 +72,6 @@ export default function ProperRkabView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ProperRkabData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   // Master Kriteria PROPER Drawer/Modal (Superintendent+)
@@ -85,7 +83,6 @@ export default function ProperRkabView({
   const [newCatatan, setNewCatatan] = useState('');
   const [isSavingCriteria, setIsSavingCriteria] = useState(false);
   const [criteriaMsg, setCriteriaMsg] = useState<string | null>(null);
-  const [criteriaError, setCriteriaError] = useState<string | null>(null);
 
   const [year, setYear] = useState<number>(2026);
   const [period, setPeriod] = useState('Semester I');
@@ -163,55 +160,23 @@ export default function ProperRkabView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Indikator PROPER / RKAB');
-    if (isSaving) return;
-    setErrorMsg(null);
-
-    const parsedYear = Number(year);
-    const parsedWeight = Number(scoreWeight);
-    const parsedSelfScore = Number(selfScore);
-    const cleanEvidenceUrl = evidenceUrl.trim();
-
-    if (!Number.isInteger(parsedYear) || parsedYear < 2000 || parsedYear > 2100) {
-      setErrorMsg('Tahun pelaporan harus bilangan bulat antara 2000 hingga 2100.');
-      return;
-    }
-    if (!period.trim() || category.trim().length < 2 || indicatorName.trim().length < 2) {
-      setErrorMsg('Periode, kategori kriteria, dan nama indikator wajib diisi (min. 2 karakter).');
-      return;
-    }
-    if (!targetValue.trim() || !realizedValue.trim() || pic.trim().length < 2) {
-      setErrorMsg('Target, realisasi, dan nama PIC (min. 2 karakter) wajib diisi.');
-      return;
-    }
-    if (!Number.isFinite(parsedWeight) || parsedWeight < 0 || parsedWeight > 100) {
-      setErrorMsg('Bobot maksimal harus antara 0 hingga 100.');
-      return;
-    }
-    if (!Number.isFinite(parsedSelfScore) || parsedSelfScore < 0 || parsedSelfScore > 100) {
-      setErrorMsg('Skor mandiri harus antara 0 hingga 100.');
-      return;
-    }
-    if (cleanEvidenceUrl && !/^https?:\/\//i.test(cleanEvidenceUrl)) {
-      setErrorMsg('URL bukti / dokumen harus diawali http:// atau https://.');
-      return;
-    }
-
     setIsSaving(true);
+    setErrorMsg(null);
     try {
       const payload: Omit<ProperRkabData, 'id'> = {
-        year: parsedYear,
+        year: Number(year),
         period: period.trim(),
         recordType,
         category: category.trim(),
         indicatorName: indicatorName.trim(),
         targetValue: targetValue.trim(),
         realizedValue: realizedValue.trim(),
-        scoreWeight: parsedWeight,
-        selfScore: parsedSelfScore,
+        scoreWeight: Number(scoreWeight),
+        selfScore: Number(selfScore),
         targetProperRating,
         actualProperRating: recordType === 'PROPER' && actualProperRating ? actualProperRating : undefined,
         status,
-        evidenceUrl: cleanEvidenceUrl || undefined,
+        evidenceUrl: evidenceUrl.trim() || undefined,
         pic: pic.trim(),
         notes: notes.trim() || undefined,
       };
@@ -236,29 +201,18 @@ export default function ProperRkabView({
     setNewBobot(0);
     setNewCatatan('');
     setCriteriaMsg(null);
-    setCriteriaError(null);
     setShowCriteriaModal(true);
   };
 
   const handleAddCriteriaItem = () => {
-    if (!canManageCriteria || isSavingCriteria) return;
-    setCriteriaError(null);
-    if (!newAspek.trim() || !newIndikator.trim()) {
-      setCriteriaError('Aspek dan indikator penilaian wajib diisi.');
-      return;
-    }
-    const weightVal = Number(newBobot);
-    if (!Number.isFinite(weightVal) || weightVal < 0 || weightVal > 100) {
-      setCriteriaError('Bobot kriteria harus berupa angka 0 hingga 100%.');
-      return;
-    }
+    if (!newAspek.trim() || !newIndikator.trim()) return;
     setDraftCriteria((prev) => [
       ...prev,
       {
         id: `PRC-${Date.now()}-${prev.length + 1}`,
         aspek: newAspek.trim(),
         indikator: newIndikator.trim(),
-        bobot: weightVal,
+        bobot: Number(newBobot) || 0,
         catatan: newCatatan.trim() || undefined,
       },
     ]);
@@ -270,10 +224,8 @@ export default function ProperRkabView({
 
   const handleSaveCriteria = async () => {
     if (!canManageCriteria) return onUnauthorizedAction('Kelola Master Kriteria PROPER');
-    if (isSavingCriteria) return;
     setIsSavingCriteria(true);
     setCriteriaMsg(null);
-    setCriteriaError(null);
     try {
       await properCriteriaService.save({
         regulationBasis: 'Permen LH/BPLH No. 7 Tahun 2025 tentang Program Penilaian Peringkat Kinerja Pengelolaan Lingkungan Hidup',
@@ -281,7 +233,7 @@ export default function ProperRkabView({
       });
       setCriteriaMsg('Master kriteria PROPER berhasil disimpan.');
     } catch (err: any) {
-      setCriteriaError(err?.message || 'Gagal menyimpan master kriteria PROPER.');
+      setCriteriaMsg(err?.message || 'Gagal menyimpan master kriteria PROPER.');
     } finally {
       setIsSavingCriteria(false);
     }
@@ -505,7 +457,7 @@ export default function ProperRkabView({
                         <div className="flex flex-wrap items-center gap-1 mt-0.5">
                           <span className="text-[10px] px-1.5 py-0.5 rounded bg-bg-2 border border-border-subtle text-text-mid font-bold">{item.recordType}</span>
                           {isLegacyRkab && (
-                            <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-neon-amber/10 text-neon-amber border border-neon-amber/25 font-sans font-semibold">
+                            <span className="text-[9px] px-1.5 py-0.5 rounded bg-neon-amber/10 text-neon-amber border border-neon-amber/25 font-sans font-semibold">
                               Periode lama (Permen ESDM 10/2023)
                             </span>
                           )}
@@ -727,9 +679,6 @@ export default function ProperRkabView({
                 <button onClick={() => setShowCriteriaModal(false)} className="p-1 text-text-low hover:text-text-hi cursor-pointer"><X className="h-4 w-4" /></button>
               </div>
 
-              {criteriaError && (
-                <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red">{criteriaError}</div>
-              )}
               {criteriaMsg && (
                 <div className="p-3 rounded-xl bg-neon-green/10 border border-neon-green/30 text-xs text-neon-green">{criteriaMsg}</div>
               )}
@@ -788,35 +737,8 @@ export default function ProperRkabView({
               <h3 className="text-sm font-bold text-text-hi">Hapus Indikator PROPER / RKAB?</h3>
               <p className="text-xs text-text-mid">Hapus indikator {deleteTarget.indicatorName}?</p>
               <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={() => setDeleteTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer disabled:opacity-50"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={async () => {
-                    if (!canDelete) return onUnauthorizedAction('Hapus Indikator PROPER / RKAB');
-                    if (isDeleting) return;
-                    setIsDeleting(true);
-                    try {
-                      await properRkabService.delete(deleteTarget.id);
-                      setDeleteTarget(null);
-                    } catch (err) {
-                      handleGlobalError(err, 'Hapus Indikator PROPER / RKAB');
-                      setDeleteTarget(null);
-                    } finally {
-                      setIsDeleting(false);
-                    }
-                  }}
-                  className="px-4 py-2 rounded-xl neon-btn-danger text-xs font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {isDeleting ? 'Menghapus...' : 'Hapus'}
-                </button>
+                <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer">Batal</button>
+                <button onClick={async () => { await properRkabService.delete(deleteTarget.id); setDeleteTarget(null); }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs font-bold cursor-pointer">Hapus</button>
               </div>
             </div>
           </div>

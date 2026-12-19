@@ -13,7 +13,6 @@ import {
   Save, X
 } from 'lucide-react';
 import ModuleErrorBoundary from './ModuleErrorBoundary';
-import { handleGlobalError, triggerToast } from '../utils/errorHandler';
 
 interface CapaViewProps {
   findings: CapaData[];
@@ -48,9 +47,6 @@ export default function CapaView({
   const [statusModalOpen, setStatusModalOpen] = useState(false);
   const [newStatus, setNewStatus] = useState('');
   const [statusNotes, setStatusNotes] = useState('');
-  const [statusError, setStatusError] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
 
   const [formData, setFormData] = useState<Partial<CapaData>>({
     source: 'Audit Eksternal',
@@ -87,125 +83,55 @@ export default function CapaView({
 
   const handleSave = async () => {
     if (!canEdit) return onUnauthorizedAction("Simpan Temuan CAPA");
-    if (isSaving) return;
-    setFormError(null);
-
-    const title = (formData.title || '').trim();
-    const description = (formData.description || '').trim();
-    const correctiveAction = (formData.correctiveAction || '').trim();
-    const pic = (formData.pic || '').trim();
-    if (title.length < 3) {
-      setFormError('Judul temuan wajib diisi minimal 3 karakter.');
-      return;
-    }
-    if (description.length < 5) {
-      setFormError('Deskripsi ketidaksesuaian wajib diisi minimal 5 karakter.');
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(formData.discoveryDate || '') || !/^\d{4}-\d{2}-\d{2}$/.test(formData.targetDate || '')) {
-      setFormError('Tanggal ditemukan dan target selesai wajib berformat YYYY-MM-DD.');
-      return;
-    }
-    if (pic.length < 2) {
-      setFormError('PIC / Departemen wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (correctiveAction.length < 3) {
-      setFormError('Tindakan perbaikan langsung (Corrective Action) wajib diisi minimal 3 karakter.');
-      return;
-    }
-
-    const sanitizedPayload: Partial<CapaData> = {
-      source: formData.source || 'Audit Eksternal',
-      title,
-      description,
-      severity: formData.severity || 'NC Minor',
-      discoveryDate: formData.discoveryDate,
-      targetDate: formData.targetDate,
-      pic,
-      why1: (formData.why1 || '').trim(),
-      why2: (formData.why2 || '').trim(),
-      why3: (formData.why3 || '').trim(),
-      why4: (formData.why4 || '').trim(),
-      why5: (formData.why5 || '').trim(),
-      rootCause: (formData.rootCause || '').trim(),
-      correctiveAction,
-      preventiveAction: (formData.preventiveAction || '').trim(),
-      status: formData.status || 'Terbuka',
-    };
-
+    
     try {
-      setIsSaving(true);
       if (editingId) {
-        await capaService.update(editingId, sanitizedPayload);
-        triggerToast('Temuan CAPA berhasil diperbarui.', 'success');
+        await capaService.update(editingId, formData);
       } else {
         await capaService.add({
-          ...(sanitizedPayload as any),
+          ...(formData as any),
           history: [{
-            status: sanitizedPayload.status,
+            status: formData.status,
             notes: 'Temuan dicatat',
             updatedAt: new Date().toISOString(),
             updatedBy: userEmail || 'unknown'
           }]
         });
-        triggerToast('Temuan CAPA baru berhasil dicatat.', 'success');
       }
       setFormOpen(false);
       setEditingId(null);
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Gagal menyimpan temuan CAPA.';
-      setFormError(msg);
-      handleGlobalError(error, 'Simpan Temuan CAPA');
-    } finally {
-      setIsSaving(false);
+    } catch (error: any) {
+      console.error("Gagal menyimpan data:", error);
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!allowedDelete) return onUnauthorizedAction("Hapus Temuan CAPA");
-    if (isSaving) return;
     try {
-      setIsSaving(true);
       await capaService.delete(id);
-      triggerToast('Temuan CAPA berhasil dihapus.', 'success');
       setDeleteConfirm(null);
       setFormOpen(false);
       setEditingId(null);
-    } catch (error: unknown) {
-      handleGlobalError(error, 'Hapus Temuan CAPA');
+    } catch (e) {
       setDeleteConfirm(null);
-    } finally {
-      setIsSaving(false);
     }
   };
 
   const handleUpdateStatus = async () => {
     if (!canEdit) return onUnauthorizedAction("Update Status CAPA");
-    if (!selectedFinding || isSaving) return;
-    setStatusError(null);
-    if (statusNotes.trim().length < 3) {
-      setStatusError('Catatan progres wajib diisi minimal 3 karakter.');
-      return;
-    }
+    if (!selectedFinding) return;
     try {
-      setIsSaving(true);
       const historyEntry: CapaHistory = {
         status: newStatus as any,
-        notes: statusNotes.trim(),
+        notes: statusNotes,
         updatedAt: new Date().toISOString(),
         updatedBy: userEmail || 'unknown'
       };
       await capaService.update(selectedFinding.id, { status: newStatus as any }, historyEntry);
-      triggerToast('Status CAPA berhasil diperbarui.', 'success');
       setStatusModalOpen(false);
       setSelectedFinding(null);
-    } catch (error: unknown) {
-      const msg = error instanceof Error ? error.message : 'Gagal memperbarui status CAPA.';
-      setStatusError(msg);
-      handleGlobalError(error, 'Update Status CAPA');
-    } finally {
-      setIsSaving(false);
+    } catch (e: any) {
+      console.error("Gagal update status:", e);
     }
   };
 
@@ -244,7 +170,6 @@ export default function CapaView({
               onClick={() => {
                 if (!canEdit) return onUnauthorizedAction("Tambah Temuan Baru");
                 setEditingId(null);
-                setFormError(null);
                 setFormData({
                   source: 'Audit Eksternal',
                   title: '',
@@ -389,19 +314,19 @@ export default function CapaView({
                       
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-4 pt-3.5 border-t border-border-subtle">
                         <div>
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">Ditemukan</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">Ditemukan</p>
                           <p className="text-xs font-semibold text-text-hi mt-0.5 font-mono tabular-nums">{finding.discoveryDate}</p>
                         </div>
                         <div>
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">Target</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">Target</p>
                           <p className={`text-xs font-semibold mt-0.5 font-mono tabular-nums ${overdue ? 'text-neon-red font-bold' : 'text-text-hi'}`}>{finding.targetDate}</p>
                         </div>
                         <div>
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">PIC</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">PIC</p>
                           <p className="text-xs font-semibold text-text-hi mt-0.5">{finding.pic}</p>
                         </div>
                         <div>
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">Aging</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">Aging</p>
                           <p className="text-xs font-semibold text-text-hi mt-0.5 flex items-center gap-1 font-mono tabular-nums">
                             <Clock size={12} className="text-neon-cyan"/> {calculateAging(finding.discoveryDate, finding.closedDate)} Hari
                           </p>
@@ -418,11 +343,9 @@ export default function CapaView({
                       </button>
                       <button 
                         onClick={() => {
-                          if (!canEdit) return onUnauthorizedAction("Update Status CAPA");
                           setSelectedFinding(finding);
                           setNewStatus(finding.status);
                           setStatusNotes('');
-                          setStatusError(null);
                           setStatusModalOpen(true);
                         }}
                         className="px-3.5 py-2 border border-border-neon hover:bg-bg-2 text-text-hi text-xs font-bold rounded-xl transition-all cursor-pointer bg-bg-2/70"
@@ -433,25 +356,7 @@ export default function CapaView({
                         onClick={() => {
                           if (!canEdit) return onUnauthorizedAction("Edit Temuan CAPA");
                           setEditingId(finding.id);
-                          setFormError(null);
-                          setFormData({
-                            source: finding.source,
-                            title: finding.title,
-                            description: finding.description,
-                            severity: finding.severity,
-                            discoveryDate: finding.discoveryDate,
-                            targetDate: finding.targetDate,
-                            pic: finding.pic,
-                            why1: finding.why1 || '',
-                            why2: finding.why2 || '',
-                            why3: finding.why3 || '',
-                            why4: finding.why4 || '',
-                            why5: finding.why5 || '',
-                            rootCause: finding.rootCause || '',
-                            correctiveAction: finding.correctiveAction,
-                            preventiveAction: finding.preventiveAction || '',
-                            status: finding.status,
-                          });
+                          setFormData(finding);
                           setFormOpen(true);
                         }}
                         className="px-3.5 py-2 border border-border-neon hover:bg-bg-2 text-text-hi text-xs font-bold rounded-xl transition-all cursor-pointer flex items-center justify-center gap-1 bg-bg-2/70"
@@ -484,17 +389,17 @@ export default function CapaView({
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                     <div className="space-y-4">
                       <div>
-                        <h4 className="text-[10.5px] font-bold text-text-mid uppercase tracking-wider mb-1.5 font-mono">Informasi Utama</h4>
+                        <h4 className="text-[9px] font-bold text-text-mid uppercase tracking-wider mb-1.5 font-mono">Informasi Utama</h4>
                         <p className="text-sm text-text-hi font-bold">{selectedFinding.title}</p>
                         <p className="text-xs text-text-mid mt-2 bg-bg-2/60 p-4 rounded-[15px] border border-border-subtle leading-relaxed">{selectedFinding.description}</p>
                       </div>
                       <div className="grid grid-cols-2 gap-3">
                         <div className="bg-bg-2/40 p-3.5 rounded-xl border border-border-subtle">
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">Sumber / Severity</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">Sumber / Severity</p>
                           <p className="text-xs font-bold text-text-hi mt-1">{selectedFinding.source} / {selectedFinding.severity}</p>
                         </div>
                         <div className="bg-bg-2/40 p-3.5 rounded-xl border border-border-subtle">
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider font-mono">PIC / Target</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider font-mono">PIC / Target</p>
                           <p className="text-xs font-bold text-text-hi mt-1 font-mono tabular-nums">{selectedFinding.pic} / {selectedFinding.targetDate}</p>
                         </div>
                       </div>
@@ -502,13 +407,13 @@ export default function CapaView({
                     
                     <div className="space-y-4">
                       <div>
-                        <h4 className="text-[10.5px] font-bold text-text-mid uppercase tracking-wider mb-1.5 flex items-center gap-1 font-mono">
+                        <h4 className="text-[9px] font-bold text-text-mid uppercase tracking-wider mb-1.5 flex items-center gap-1 font-mono">
                           <CheckCircle size={12} className="text-neon-green"/> Tindakan Perbaikan (Corrective)
                         </h4>
                         <p className="text-xs text-text-hi bg-neon-green/5 p-4 rounded-[15px] border border-neon-green/25 whitespace-pre-wrap leading-relaxed">{selectedFinding.correctiveAction}</p>
                       </div>
                       <div>
-                        <h4 className="text-[10.5px] font-bold text-text-mid uppercase tracking-wider mb-1.5 flex items-center gap-1 font-mono">
+                        <h4 className="text-[9px] font-bold text-text-mid uppercase tracking-wider mb-1.5 flex items-center gap-1 font-mono">
                           <ShieldAlert size={12} className="text-neon-cyan"/> Tindakan Pencegahan (Preventive)
                         </h4>
                         <p className="text-xs text-text-hi bg-bg-2/40 p-4 rounded-[15px] border border-border-subtle whitespace-pre-wrap leading-relaxed">{selectedFinding.preventiveAction}</p>
@@ -531,7 +436,7 @@ export default function CapaView({
                       </div>
                       {selectedFinding.rootCause && (
                         <div className="mt-4 pt-3.5 border-t border-border-subtle">
-                          <p className="text-[10.5px] font-bold text-text-mid uppercase tracking-wider font-mono">Kesimpulan Akar Masalah</p>
+                          <p className="text-[9px] font-bold text-text-mid uppercase tracking-wider font-mono">Kesimpulan Akar Masalah</p>
                           <p className="text-xs text-neon-green font-bold mt-1 leading-normal">{selectedFinding.rootCause}</p>
                         </div>
                       )}
@@ -556,7 +461,7 @@ export default function CapaView({
                               <span className="text-[10px] text-text-mid font-mono tabular-nums">{new Date(h.updatedAt).toLocaleString('id-ID')}</span>
                             </div>
                             <p className="text-text-hi mt-1 leading-relaxed">{h.notes}</p>
-                            <p className="text-[10.5px] text-text-low italic mt-1.5">Diproses oleh: {h.updatedBy}</p>
+                            <p className="text-[9px] text-text-low italic mt-1.5">Diproses oleh: {h.updatedBy}</p>
                           </div>
                         </div>
                       ))}
@@ -583,11 +488,6 @@ export default function CapaView({
                   <div className="bg-bg-2/50 p-3 rounded-xl border border-border-subtle text-xs font-mono text-text-mid">
                     <strong className="text-text-hi">ID Temuan:</strong> {selectedFinding.id}
                   </div>
-                  {statusError && (
-                    <div className="p-2.5 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                      {statusError}
-                    </div>
-                  )}
                   
                   <div>
                     <label className="block text-[10px] font-bold text-text-mid tracking-wider uppercase mb-1.5 font-mono">Status Baru</label>
@@ -616,17 +516,17 @@ export default function CapaView({
 
                   <div className="flex gap-2.5 justify-end pt-4 border-t border-border-neon">
                     <button 
-                      onClick={() => { setStatusModalOpen(false); setStatusError(null); }}
+                      onClick={() => setStatusModalOpen(false)}
                       className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl transition-all cursor-pointer"
                     >
                       Batal
                     </button>
                     <button 
                       onClick={handleUpdateStatus}
-                      disabled={isSaving}
+                      disabled={!statusNotes.trim()}
                       className="px-5 py-2.5 text-xs neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer"
                     >
-                      {isSaving ? 'Menyimpan...' : 'Simpan Riwayat'}
+                      Simpan Riwayat
                     </button>
                   </div>
                 </div>
@@ -650,11 +550,6 @@ export default function CapaView({
                   </button>
                 </div>
                 <div className="p-6 overflow-y-auto text-left space-y-6">
-                  {formError && (
-                    <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                      {formError}
-                    </div>
-                  )}
                   
                   {/* Basic Info */}
                   <div className="bg-bg-2/40 p-5 rounded-[18px] border border-border-subtle space-y-4">
@@ -710,7 +605,7 @@ export default function CapaView({
                   <div className="bg-bg-2/40 p-5 rounded-[18px] border border-border-subtle space-y-4">
                     <h4 className="text-xs font-bold text-neon-cyan uppercase tracking-wider flex justify-between items-center font-mono">
                       2. Analisis Akar Masalah (5-Why)
-                      <span className="text-[10.5px] font-semibold text-text-mid lowercase bg-bg-1 px-2.5 py-1 rounded-full border border-border-subtle">Opsional tapi sangat direkomendasikan</span>
+                      <span className="text-[9px] font-semibold text-text-mid lowercase bg-bg-1 px-2.5 py-1 rounded-full border border-border-subtle">Opsional tapi sangat direkomendasikan</span>
                     </h4>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                       <div className="space-y-2 md:border-r border-border-subtle md:pr-4">
@@ -757,17 +652,17 @@ export default function CapaView({
                   )}
                   <div className="flex gap-2.5 ml-auto">
                     <button 
-                      onClick={() => { setFormOpen(false); setFormError(null); }}
+                      onClick={() => setFormOpen(false)}
                       className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl transition-all cursor-pointer"
                     >
                       Batal
                     </button>
                     <button 
                       onClick={handleSave}
-                      disabled={isSaving}
+                      disabled={!formData.title || !formData.description || !formData.correctiveAction}
                       className="px-5 py-2.5 text-xs neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer flex items-center gap-2"
                     >
-                      <Save size={14}/> {isSaving ? 'Menyimpan...' : 'Simpan Data'}
+                      <Save size={14}/> Simpan Data
                     </button>
                   </div>
                 </div>
@@ -789,8 +684,8 @@ export default function CapaView({
                   Apakah Anda yakin ingin menghapus temuan <strong className="text-text-hi">"{deleteConfirm.title}"</strong> secara permanen? Tindakan ini tidak dapat dibatalkan.
                 </p>
                 <div className="flex gap-2.5 justify-end mt-6">
-                  <button disabled={isSaving} onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl transition-all cursor-pointer disabled:opacity-50">Batal</button>
-                  <button disabled={isSaving} onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs neon-btn-danger rounded-xl cursor-pointer disabled:opacity-50">{isSaving ? 'Menghapus...' : 'Hapus Permanen'}</button>
+                  <button onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl transition-all cursor-pointer">Batal</button>
+                  <button onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs neon-btn-danger rounded-xl cursor-pointer">Hapus Permanen</button>
                 </div>
               </div>
             </div>

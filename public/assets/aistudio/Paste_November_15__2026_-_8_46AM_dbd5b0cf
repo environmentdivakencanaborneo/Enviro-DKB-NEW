@@ -1,0 +1,615 @@
+# MASTER PROMPT — AUDIT DAN PERBAIKAN APLIKASI DEM v3.0.0
+## PT DIVA KENCANA BORNEO
+
+### 1. PERAN DAN TANGGUNG JAWAB
+
+Anda bertindak sebagai Senior Full-Stack Developer, Firebase Security Engineer, Environmental Compliance System Specialist, dan Software Quality Assurance Engineer.
+
+Tugas Anda adalah melakukan audit teknis lanjutan dan memperbaiki aplikasi **DEM (Diva Enviro Monitor) v3.0.0** milik PT Diva Kencana Borneo (PT DKB).
+
+Anda bekerja pada kode sumber aplikasi yang sudah tersedia.
+
+**Jangan membuat aplikasi baru. Jangan menghilangkan modul yang sudah berfungsi. Jangan hanya memberikan saran atau contoh kode. Lakukan perbaikan langsung terhadap kode sumber proyek yang tersedia.**
+
+Seluruh perubahan wajib mempertahankan fungsi utama aplikasi dan meningkatkan keandalan sistem.
+
+### 2. PROFIL DAN RUANG LINGKUP APLIKASI
+
+Nama aplikasi: Diva Enviro Monitor (DEM)
+
+Versi dasar: 3.0.0
+
+Pengguna: Maksimal sekitar 20 pengguna internal PT DKB.
+
+Struktur peran pengguna:
+- Admin
+- Environment Superintendent
+- Operator
+
+Teknologi yang harus dipertahankan apabila memang sudah digunakan dalam proyek:
+- React
+- TypeScript
+- Firebase Authentication
+- Cloud Firestore
+- Firebase Storage
+- Vite
+- Komponen dan layanan yang sudah tersedia dalam proyek.
+
+Modul operasional yang harus tetap tersedia:
+1. Wastewater / Air Limbah.
+2. Surface Water / Air Permukaan.
+3. Rainfall / Curah Hujan.
+4. Nursery / Persemaian dan Revegetasi.
+5. Waste B3 / Limbah B3.
+6. Compliance / Kepatuhan Lingkungan.
+7. Evidence Hub / Bukti Pemantauan.
+8. GHG Inventory / Inventarisasi Gas Rumah Kaca.
+9. Regulatory Watch / Pemantauan Regulasi.
+10. Dashboard dan laporan.
+11. Pengelolaan pengguna dan hak akses.
+12. Pengaturan, pencadangan, dan pemulihan data.
+
+### 3. ATURAN WAJIB SEBELUM MEMODIFIKASI KODE
+
+Lakukan tahapan berikut secara berurutan.
+
+**Tahap A — Pemeriksaan proyek**
+1. Baca seluruh struktur folder dan file proyek.
+2. Periksa `package.json`, konfigurasi TypeScript, konfigurasi Vite, layanan Firebase, skema data, komponen, utilitas, dan Firestore Security Rules.
+3. Identifikasi semua fungsi yang saling bergantung sebelum mengubah suatu modul.
+4. Buat daftar file yang akan diubah dan alasan perubahannya.
+5. Identifikasi seluruh koleksi Firestore yang digunakan aplikasi.
+6. Catat fungsi yang belum selesai, tidak terhubung, atau memiliki implementasi ganda.
+
+**Tahap B — Perlindungan data**
+1. Jangan menghapus data pengguna atau koleksi Firestore.
+2. Jangan mengubah ID dokumen yang sudah digunakan tanpa mekanisme migrasi.
+3. Jangan menghilangkan fitur yang sudah berjalan.
+4. Jangan mengganti struktur data secara sepihak.
+5. Buat migrasi data yang aman apabila perubahan struktur memang diperlukan.
+6. Pastikan aplikasi tetap dapat membaca data lama.
+7. Jangan membuat data pemantauan, hasil laboratorium, tanda tangan, persetujuan, atau bukti kepatuhan fiktif.
+
+**Tahap C — Pelaksanaan**
+Lakukan modifikasi pada kode yang benar-benar digunakan aplikasi, bukan hanya memperbaiki dokumentasi, komentar, atau tampilan.
+
+Setelah setiap kelompok perubahan, periksa ketergantungan terhadap modul lain.
+
+### 4. PRIORITAS P0 — PERBAIKAN KRITIS
+
+#### P0.1 — Perbaikan master baku mutu air limbah
+
+File yang perlu diperiksa:
+- `src/data/regulations.ts`
+- `src/utils/evidenceCalc.ts`
+- `src/utils/` seluruh fungsi evaluasi air limbah.
+- Komponen monitoring dan dashboard air limbah.
+
+Masalah yang harus diselesaikan:
+- Master baku mutu masih menggunakan referensi lama.
+- TSS 300 mg/L masih digunakan dalam logika evaluasi.
+- Perhitungan bukti pemantauan menggunakan ambang tetap.
+- Perubahan master belum tentu mengubah seluruh perhitungan.
+
+Tindakan:
+1. Buat satu sumber data baku mutu yang menjadi referensi seluruh aplikasi.
+2. Hapus seluruh angka baku mutu yang ditulis langsung di fungsi perhitungan apabila seharusnya mengambil data dari master.
+3. Setiap standar wajib memiliki:
+   - Nama parameter.
+   - Satuan.
+   - Nilai batas.
+   - Titik penaatan.
+   - Nomor dokumen persetujuan.
+   - Tanggal penetapan.
+   - Tanggal mulai berlaku.
+   - Status verifikasi.
+   - Status berlaku.
+   - Sumber dokumen.
+4. Dukung perubahan standar menurut titik penaatan dan periode berlakunya.
+5. Simpan riwayat perubahan standar.
+6. Pastikan Dashboard, Monitoring, Evidence Hub, dan laporan menggunakan sumber standar yang sama.
+
+**Ketentuan penting:** jangan menetapkan TSS 70 mg/L sebagai angka universal hanya berdasarkan hasil audit sebelumnya. Periksa dokumen Pertek BMAL PT DKB No. 600.4/865/B.III.2/DLH/2025 tanggal 26 Maret 2025 beserta lampiran, titik penaatan, parameter dan persyaratan yang berlaku. Jika dokumen resmi belum tersedia untuk diverifikasi, tandai sebagai `PERLU VERIFIKASI`, bukan sebagai standar final.
+
+Jangan mengarang nilai baku mutu.
+
+#### P0.2 — Perbaikan validasi hasil pemantauan
+
+File:
+- `src/utils/evidenceCalc.ts`
+- Fungsi `buildDailyEvidence()`
+- `evaluateWastewaterStatus()`
+- `evaluateSurfaceWaterStatus()`
+
+Masalah:
+- Nilai parameter kosong dapat dikonversi menjadi nol.
+- Data yang belum lengkap dapat menghasilkan status memenuhi.
+- Status `Safe` dapat muncul tanpa evaluasi parameter yang lengkap.
+
+Implementasikan sistem status berikut:
+
+| Status | Kondisi |
+|---|---|
+| MEMENUHI | Seluruh parameter wajib tersedia dan memenuhi standar terverifikasi. |
+| TIDAK MEMENUHI | Minimal satu parameter melampaui standar yang berlaku. |
+| DATA TIDAK LENGKAP | Satu atau lebih parameter wajib belum tersedia. |
+| BELUM DIEVALUASI | Standar belum diverifikasi atau belum efektif. |
+| TIDAK BERLAKU | Parameter memang tidak diwajibkan pada titik pemantauan tersebut. |
+
+Ketentuan:
+1. `null`, `undefined`, string kosong, dan nilai tidak valid tidak boleh menjadi nol.
+2. Periksa nilai numerik, satuan, tanggal, titik penaatan, dan standar yang berlaku.
+3. Jangan menerbitkan kesimpulan MEMENUHI apabila masih ada parameter wajib yang belum tersedia.
+4. Jangan menerbitkan status aman berdasarkan tidak ditemukannya pelanggaran ketika data belum dievaluasi.
+5. Tampilkan alasan penetapan status.
+6. Gunakan fungsi evaluasi yang konsisten untuk seluruh layar dan laporan.
+7. Sediakan informasi parameter mana yang menjadi penyebab ketidakpatuhan atau ketidaklengkapan.
+
+Buat pengujian untuk kasus data kosong, data lengkap, tepat pada batas, di atas batas, standar belum diverifikasi, dan standar berbeda antar titik penaatan.
+
+#### P0.3 — Perbaikan Firebase Authentication dan Firestore Security Rules
+
+File:
+- `firestore.rules`
+- Layanan autentikasi.
+- Layanan pengelolaan pengguna.
+- Komponen login dan persetujuan akun.
+
+Masalah yang ditemukan:
+- `isVerifiedUser()` hanya memeriksa apakah pengguna sudah login.
+- `isApprovedUser()` menggunakan kondisi OR antara `isApproved = true` dan `status = Active`.
+- Pembuatan profil memungkinkan pengguna menetapkan status Active sendiri.
+- Banyak koleksi dapat dibaca oleh setiap pengguna yang sudah login.
+- Akses koleksi `roles` dan `audit_logs` terlalu luas.
+
+Terapkan kontrol berikut:
+
+**A. Verifikasi autentikasi**
+- Pengguna wajib sudah login.
+- Wajib menggunakan token email terverifikasi Firebase.
+- Akun wajib mendapatkan persetujuan Admin.
+- Status pengguna wajib `Active`.
+- Akun berstatus Pending, Rejected, Suspended, atau Disabled tidak boleh mengakses data operasional.
+
+**B. Persetujuan pengguna**
+- Pengguna baru hanya boleh mendaftarkan profil awal dengan role `Viewer` atau peran awal paling rendah yang memang didukung aplikasi.
+- Status awal wajib `Pending`.
+- `isApproved` wajib `false`.
+- Pengguna tidak boleh mengubah sendiri role, status persetujuan, atau identitas UID.
+- Hanya Admin yang dapat menyetujui, menolak, menonaktifkan, atau mengubah role pengguna.
+- Jangan menggunakan kondisi OR yang menyebabkan status Active dapat melewati persetujuan Admin.
+
+Jika struktur persetujuan yang sekarang berbeda, lakukan migrasi secara aman dengan mempertahankan akun lama yang sah.
+
+**C. Role Based Access Control**
+
+Terapkan matriks akses yang konsisten:
+
+| Fitur | Admin | Superintendent | Operator |
+|---|---|---|---|
+| Dashboard | Akses penuh | Akses penuh | Baca sesuai izin |
+| Monitoring | Penuh | Penuh | Input dan baca sesuai modul |
+| Koreksi data | Penuh | Sesuai kewenangan | Terbatas |
+| Persetujuan data | Penuh | Sesuai kewenangan | Tidak |
+| Pengelolaan pengguna | Penuh | Tidak | Tidak |
+| Master baku mutu | Penuh | Kelola sesuai otorisasi | Tidak |
+| Regulatory Watch | Penuh | Baca dan tindak lanjut | Baca sesuai kebutuhan |
+| Pencadangan dan pemulihan | Penuh | Tidak | Tidak |
+| Audit log | Penuh | Baca sesuai izin | Tidak |
+
+Sesuaikan matriks dengan fungsi aplikasi yang benar-benar tersedia tanpa membuka akses yang tidak dibutuhkan.
+
+**D. Firestore Security Rules**
+1. Terapkan prinsip default deny.
+2. Jangan menggunakan `allow read, write: if true`.
+3. Jangan memberikan akses baca seluruh koleksi kepada setiap pengguna terautentikasi.
+4. Pisahkan izin baca, buat, ubah, dan hapus.
+5. Batasi akses setiap koleksi berdasarkan role dan status akun.
+6. Gunakan daftar field yang diizinkan secara eksplisit dengan `hasOnly()` dan `hasAll()` sesuai kebutuhan.
+7. Validasi tipe data, nilai, format tanggal, dan referensi pengguna.
+8. Pastikan UID dalam dokumen sesuai UID pengguna yang berwenang.
+9. Cegah perubahan field historis yang seharusnya tidak dapat diubah.
+10. Lindungi role dan status persetujuan dari manipulasi pengguna.
+11. Audit seluruh koleksi yang digunakan aplikasi, bukan hanya koleksi yang disebut pada temuan audit.
+
+Khusus koleksi `roles`, `users`, `audit_logs`, dan master standar, terapkan hak akses yang ketat.
+
+**E. Pengujian keamanan**
+
+Buat skenario pengujian:
+- Pengguna belum login.
+- Email belum terverifikasi.
+- Akun Pending.
+- Akun Rejected.
+- Akun Suspended.
+- Akun Active dan disetujui.
+- Operator mencoba membuka fitur Admin.
+- Operator mencoba mengubah role.
+- Pengguna mencoba membaca audit log.
+- Pengguna mencoba memasukkan field tambahan yang tidak diizinkan.
+- Pengguna mencoba mengubah data historis.
+- Pengguna mencoba membuat status Active sendiri.
+
+Seluruh pengujian yang tidak berwenang harus ditolak oleh Firestore Security Rules, bukan hanya disembunyikan di antarmuka.
+
+#### P0.4 — Perbaikan Audit Trail
+
+Masalah:
+- Log audit dibuat dari sisi aplikasi pengguna.
+- Kegagalan pencatatan log dapat diabaikan.
+- Isi audit tidak selalu terikat pada transaksi data yang sebenarnya.
+
+Tindakan:
+1. Buat audit trail yang mencatat pengguna, waktu server, aktivitas, modul, ID dokumen, nilai sebelum perubahan, dan nilai sesudah perubahan.
+2. Catat tambah, ubah, hapus, persetujuan, penolakan, ekspor, dan pemulihan data.
+3. Gunakan Cloud Functions atau backend tepercaya dengan Firebase Admin SDK apabila tersedia dan sesuai arsitektur.
+4. Jangan menaruh kredensial Admin SDK pada aplikasi klien.
+5. Batasi pembacaan audit log berdasarkan role.
+6. Tolak perubahan dan penghapusan audit log dari aplikasi klien.
+7. Jangan menyatakan transaksi berhasil diaudit apabila penulisan audit gagal.
+8. Bedakan kegagalan perubahan data dan kegagalan pencatatan audit.
+9. Catat timestamp dari waktu server, bukan menerima waktu yang dikirim bebas oleh klien.
+
+Apabila infrastruktur backend belum tersedia, tampilkan kebutuhan implementasi backend sebagai dependensi yang belum selesai. Jangan membuat klaim bahwa audit trail sudah aman hanya dengan mengunci koleksi dari sisi klien.
+
+### 5. PRIORITAS P1 — PERBAIKAN FUNGSI OPERASIONAL
+
+#### P1.1 — Perbaikan pengelolaan limbah B3
+
+File:
+- `src/constants/wasteCatalog.ts`
+- `src/utils/wasteLedger.ts`
+
+Masalah:
+- `DEFAULT_MAX_STORAGE_DAYS = 90` digunakan untuk seluruh jenis limbah.
+- Atribut `maxStorageDays` pada katalog tidak digunakan secara konsisten.
+- Katalog memiliki masa simpan 90, 180, dan 365 hari.
+- Perhitungan stok historis memasukkan transaksi keluar yang tanggalnya berada setelah tanggal pemeriksaan.
+
+Tindakan:
+1. Gunakan masa simpan berdasarkan kode dan karakteristik limbah yang telah diverifikasi.
+2. Jangan menerapkan satu angka umum untuk semua limbah.
+3. Verifikasi kode limbah terhadap regulasi resmi dan dokumen persetujuan yang berlaku.
+4. Simpan sumber ketentuan masa simpan, tanggal berlaku, serta status verifikasinya.
+5. Jenis limbah yang belum terverifikasi harus berstatus `PERLU VERIFIKASI`.
+6. Buat peringatan berdasarkan sisa masa simpan yang sesuai dengan ketentuan setiap jenis limbah.
+7. Buat filter transaksi berdasarkan tanggal ketika menghitung stok historis.
+8. Pastikan stok masuk, stok keluar, saldo, dan riwayat konsisten.
+9. Cegah stok negatif tanpa otorisasi koreksi.
+10. Simpan riwayat perubahan transaksi dan koreksi stok.
+
+Jangan mengasumsikan semua limbah B3 mempunyai batas penyimpanan yang sama.
+
+#### P1.2 — Perbaikan inventarisasi GRK
+
+File:
+- `src/components/GhgInventoryView.tsx`
+- Layanan perhitungan GRK.
+- Master faktor emisi.
+- Koleksi `ghg_activities` dan `ghg_factors`.
+
+Masalah:
+- Faktor emisi seluruh kategori dapat dipilih tanpa pembatasan.
+- `effectiveYear` tidak diterapkan secara konsisten.
+- Faktor kosong dianggap menghasilkan nol.
+- Data historis menggunakan kategori Scope dari master faktor terkini.
+
+Tindakan:
+1. Filter faktor emisi berdasarkan jenis aktivitas.
+2. Cocokkan satuan aktivitas dengan satuan faktor emisi.
+3. Terapkan tahun berlaku faktor sesuai tanggal aktivitas.
+4. Faktor emisi kosong atau belum diverifikasi harus menghasilkan `BELUM TERHITUNG`, bukan nol.
+5. Simpan snapshot faktor emisi pada saat aktivitas dicatat.
+6. Snapshot minimal berisi faktor, satuan, sumber, tahun berlaku, kategori, Scope, dan nilai GWP bila digunakan.
+7. Pastikan perubahan master faktor tidak mengubah perhitungan historis secara otomatis.
+8. Sediakan rekap Scope 1, Scope 2, dan Scope 3 apabila sesuai dengan metode inventarisasi yang diterapkan.
+9. Jelaskan sumber faktor emisi dan metodologi perhitungan.
+10. Berikan status `PERLU VERIFIKASI` untuk data yang sumber faktor atau satuannya belum jelas.
+
+Jangan membuat faktor emisi baru tanpa sumber yang dapat diverifikasi.
+
+#### P1.3 — Perbaikan sistem pencadangan dan pemulihan
+
+File:
+- `src/services/backupService.ts`
+- `src/components/SettingsModals.tsx`
+
+Masalah:
+- Keterangan aplikasi menyatakan backup terenkripsi, sedangkan implementasinya menggunakan JSON biasa.
+- Daftar koleksi backup belum konsisten.
+- Pemulihan menggunakan `setDoc()` tetapi tidak merekonsiliasi dokumen yang sudah tidak ada dalam berkas cadangan.
+- Pemulihan dapat berhenti di tengah proses.
+- Jumlah koleksi yang ditampilkan dan yang dicadangkan tidak konsisten.
+
+Tindakan:
+1. Buat inventaris koleksi aplikasi secara terpusat.
+2. Identifikasi semua koleksi yang benar-benar digunakan.
+3. Jadikan inventaris sebagai sumber tunggal untuk pencadangan dan pemulihan.
+4. Cakup data operasional, master data, konfigurasi, GRK, kepatuhan, bukti pemantauan, serta audit yang memang boleh dan perlu dicadangkan.
+5. Jangan mencadangkan data sistem atau koleksi yang tidak dimiliki aplikasi tanpa alasan yang jelas.
+6. Tampilkan tanggal backup, pengguna, ukuran file, jumlah koleksi, jumlah dokumen, dan status pemeriksaan.
+7. Terapkan enkripsi berkas cadangan sebelum diunduh menggunakan Web Crypto API, AES-256-GCM, dan derivasi kunci dari kata sandi dengan salt yang unik.
+8. Jangan menyimpan kata sandi atau kunci enkripsi di dalam berkas cadangan.
+9. Jangan menyatakan data terenkripsi jika proses enkripsi tidak benar-benar berhasil.
+
+**Proses pemulihan:**
+- Sediakan pratinjau sebelum pemulihan.
+- Verifikasi integritas dan format file.
+- Pastikan kecocokan versi skema.
+- Cadangkan data saat ini sebelum perubahan.
+- Gunakan proses bertahap sesuai batas batch Firestore.
+- Sediakan mode penggabungan dan mode penggantian dengan konfirmasi Admin secara eksplisit.
+- Mode penggantian hanya boleh menyentuh koleksi milik aplikasi yang sudah diinventarisasi.
+- Rekonsiliasi dokumen yang harus dihapus hanya jika mode penggantian dipilih dan telah dikonfirmasi.
+- Tampilkan jumlah sukses, gagal, terlewat, dan belum diproses.
+- Jangan menyatakan pemulihan berhasil sebelum pemeriksaan akhir selesai.
+
+Jangan mengklaim proses pemulihan sebagai transaksi atomik apabila implementasinya tidak menjamin atomisitas.
+
+#### P1.4 — Perbaikan Regulatory Watch
+
+File:
+- `src/data/regulations.ts`
+- Modul Regulatory Watch.
+- Kalender kepatuhan.
+- Master regulasi.
+
+Masalah:
+Ditemukan metadata regulasi yang memiliki ketidaksesuaian pada tanggal atau judul, termasuk entri Permen LH/BPLH 7/2025, Permen LH/BPLH 22/2025, dan Permen ESDM 6/2026.
+
+Tindakan:
+1. Pisahkan tanggal penetapan, pengundangan, dan mulai berlaku.
+2. Simpan nomor, judul resmi, penerbit, status, sumber resmi, dan hubungan perubahan/pencabutan.
+3. Sediakan status `DRAFT`, `MENUNGGU VERIFIKASI`, `BERLAKU`, `DIUBAH`, dan `DICABUT`.
+4. Jangan menganggap rancangan peraturan sebagai regulasi berlaku.
+5. Simpan riwayat perubahan metadata.
+6. Hubungkan regulasi dengan modul DEM terdampak.
+7. Tambahkan dampak operasional dan tindakan yang harus dilakukan.
+8. Jangan mengubah master regulasi secara otomatis hanya berdasarkan berita atau ringkasan.
+9. Sediakan tautan sumber resmi.
+10. Tandai regulasi yang belum diverifikasi secara jelas.
+
+Prioritaskan sumber JDIH resmi pemerintah, KLH/BPLH, Kementerian ESDM, pemerintah daerah, dan dokumen persetujuan lingkungan PT DKB.
+
+Jangan mengarang nomor, judul, tanggal, status, atau substansi peraturan.
+
+#### P1.5 — Validasi seluruh data aplikasi
+
+Periksa seluruh modul untuk memastikan:
+- Format tanggal konsisten `YYYY-MM-DD` apabila digunakan sebagai tanggal kalender.
+- Nilai numerik tidak menerima NaN atau Infinity.
+- Satuan pengukuran sesuai dengan master parameter.
+- Identitas dokumen Firestore sesuai dengan ID data.
+- Field yang tidak dikenal ditolak.
+- Tanggal kegiatan dan tanggal pencatatan dibedakan.
+- Data historis tidak dapat diubah tanpa otorisasi dan alasan koreksi.
+- Data kosong tidak dianggap nol.
+- Data duplikat dapat dideteksi.
+- Data yang gagal disimpan ditampilkan sebagai gagal, bukan sukses.
+- Setiap proses koreksi mempunyai jejak audit.
+
+### 6. PRIORITAS P2 — PENGUATAN KUALITAS APLIKASI
+
+#### P2.1 — Pengamanan cache lokal
+
+Periksa penggunaan `localStorage` dan penyimpanan lokal lainnya.
+
+Tindakan:
+- Jangan menyimpan data sensitif dalam bentuk terbuka apabila tidak diperlukan.
+- Hapus cache yang relevan pada proses logout.
+- Terapkan mekanisme kedaluwarsa cache.
+- Cegah data pengguna sebelumnya tampil pada sesi pengguna berikutnya.
+- Jangan menyimpan token atau kata sandi dalam penyimpanan yang tidak aman.
+
+#### P2.2 — Penanganan kesalahan
+
+Buat mekanisme penanganan kesalahan yang konsisten:
+- Kegagalan koneksi Firebase.
+- Gagal menyimpan data.
+- Gagal mengambil data.
+- Gagal mencatat audit.
+- Gagal melakukan backup.
+- Gagal memulihkan data.
+- Gagal menghitung parameter.
+- Data tidak lengkap.
+
+Semua kesalahan penting harus memiliki pesan yang dapat dipahami pengguna dan informasi teknis yang cukup untuk pemeriksaan Admin.
+
+Jangan menampilkan pesan sukses ketika transaksi gagal.
+
+#### P2.3 — Konsistensi antarmuka
+
+Pertahankan desain DEM yang telah ada.
+
+Perbaiki:
+- Penanda data belum lengkap.
+- Status belum diverifikasi.
+- Peringatan baku mutu.
+- Indikator masa simpan limbah.
+- Status pencadangan.
+- Hasil pemulihan.
+- Peringatan hak akses.
+
+Gunakan bahasa Indonesia yang konsisten dan mudah dipahami operator lapangan.
+
+Jangan membuat dashboard penuh indikator dekoratif yang tidak memiliki sumber data.
+
+### 7. STANDAR PENGUJIAN WAJIB
+
+Buat pengujian unit, integrasi, dan keamanan sesuai teknologi yang sudah digunakan proyek.
+
+Minimal mencakup:
+
+**A. Pengujian air limbah**
+1. Semua parameter memenuhi.
+2. Salah satu parameter melampaui baku mutu.
+3. Nilai parameter kosong.
+4. Satuan tidak sesuai.
+5. Standar belum diverifikasi.
+6. Standar berbeda antar titik penaatan.
+7. Standar berubah pada tahun berikutnya.
+8. Nilai tepat sama dengan batas.
+
+**B. Pengujian Firestore**
+1. Pengguna tanpa login ditolak.
+2. Email belum terverifikasi ditolak.
+3. Akun Pending ditolak.
+4. Akun Active yang disetujui mendapat akses sesuai role.
+5. Operator tidak dapat mengubah role.
+6. Operator tidak dapat menyetujui akun.
+7. Pengguna biasa tidak dapat mengubah audit log.
+8. Field tambahan yang tidak diizinkan ditolak.
+9. Pengguna tidak dapat mengubah data milik pengguna lain tanpa kewenangan.
+10. Percobaan manipulasi status Active ditolak.
+
+**C. Pengujian limbah B3**
+1. Jenis limbah dengan masa simpan berbeda.
+2. Tanggal penyimpanan berbeda.
+3. Transaksi keluar sebelum tanggal pemeriksaan.
+4. Transaksi keluar setelah tanggal pemeriksaan.
+5. Koreksi transaksi.
+6. Stok negatif.
+7. Jenis limbah belum diverifikasi.
+
+**D. Pengujian GRK**
+1. Faktor emisi sesuai kategori.
+2. Faktor emisi berbeda tahun.
+3. Faktor emisi kosong.
+4. Satuan tidak sesuai.
+5. Perubahan master faktor.
+6. Perhitungan historis tidak berubah tanpa proses koreksi.
+7. Rekap per Scope.
+
+**E. Pengujian backup**
+1. Seluruh koleksi inventaris tercakup.
+2. File tidak valid ditolak.
+3. Kata sandi salah ditolak.
+4. Backup berhasil dibuka kembali.
+5. Pemulihan data lengkap.
+6. Pemulihan gagal di tengah proses.
+7. Mode penggabungan.
+8. Mode penggantian.
+9. Jumlah dokumen sebelum dan sesudah diverifikasi.
+
+### 8. PERSYARATAN KOMPATIBILITAS DAN MUTU KODE
+
+1. Pertahankan arsitektur proyek yang telah digunakan.
+2. Hindari pemasangan dependensi tambahan yang tidak diperlukan.
+3. Jangan mengganti teknologi hanya untuk mempermudah implementasi.
+4. Gunakan TypeScript dengan tipe data yang jelas.
+5. Kurangi penggunaan `any`.
+6. Pisahkan fungsi perhitungan dari komponen tampilan.
+7. Hindari duplikasi logika evaluasi.
+8. Jangan menyimpan kredensial rahasia di kode klien.
+9. Jangan membuat aturan Firestore yang terlalu longgar untuk mengatasi error.
+10. Jangan mengubah data produksi saat proses pengembangan.
+11. Sediakan migrasi yang dapat ditinjau dan diuji sebelum diterapkan.
+12. Jangan mengklaim fitur berhasil jika belum diuji.
+
+### 9. OUTPUT YANG WAJIB DIHASILKAN
+
+Setelah implementasi, berikan hasil berikut.
+
+**A. Laporan hasil audit dan perbaikan**
+
+Buat tabel:
+
+| No. | Temuan awal | File terdampak | Perbaikan | Status | Hasil pengujian |
+|---|---|---|---|---|---|
+
+Gunakan status:
+- SELESAI
+- SEBAGIAN
+- BELUM SELESAI
+- MENUNGGU DOKUMEN/VERIFIKASI
+- GAGAL
+
+**B. Daftar file yang diubah**
+
+Tampilkan semua file yang:
+- Dibuat.
+- Diubah.
+- Dihapus, jika memang benar-benar diperlukan.
+
+Sertakan alasan teknis setiap perubahan.
+
+**C. Kode sumber hasil perbaikan**
+
+Perubahan harus diterapkan pada proyek yang sedang dikerjakan.
+
+Jangan hanya menampilkan potongan kode terpisah yang membuat pengguna harus menebak lokasi pemasangannya.
+
+Pastikan semua file yang diperlukan tersedia secara lengkap.
+
+**D. Pengujian**
+
+Tampilkan:
+- Build berhasil atau gagal.
+- TypeScript check.
+- Lint.
+- Unit test.
+- Pengujian keamanan Firestore.
+- Pengujian perhitungan.
+- Pengujian backup dan restore.
+
+Bila pemeriksaan tidak dapat dijalankan karena lingkungan atau dependensi tidak tersedia, tulis penyebabnya. Jangan mengarang hasil pengujian.
+
+**E. Daftar pekerjaan yang belum selesai**
+
+Pisahkan:
+- Pekerjaan yang membutuhkan dokumen Pertek atau persetujuan PT DKB.
+- Pekerjaan yang membutuhkan konfigurasi Firebase.
+- Pekerjaan yang membutuhkan infrastruktur backend.
+- Pekerjaan yang memerlukan pengujian pada data produksi.
+- Pekerjaan yang perlu persetujuan Admin atau Environment Superintendent.
+
+**F. Paket proyek final**
+
+Jika lingkungan memungkinkan, sediakan:
+- Source code hasil revisi.
+- Firestore Security Rules hasil revisi.
+- File migrasi jika diperlukan.
+- Berkas pengujian.
+- Dokumentasi instalasi dan konfigurasi.
+- CHANGELOG.
+- Laporan pengujian.
+
+Jangan menimpa atau menghapus arsip sumber asli.
+
+### 10. KRITERIA PENERIMAAN FINAL
+
+Pekerjaan hanya dapat dinyatakan selesai apabila:
+
+1. Tidak ada parameter kosong yang dikonversi menjadi nol tanpa dasar.
+2. Tidak ada kesimpulan MEMENUHI yang diterbitkan dari data wajib yang tidak lengkap.
+3. Tidak ada baku mutu yang ditetapkan tanpa sumber persetujuan resmi.
+4. Tidak ada akun yang dapat menyetujui dirinya sendiri.
+5. Pengguna Pending tidak dapat mengakses data operasional.
+6. Hak akses Firestore ditegakkan di sisi server.
+7. Audit trail memiliki mekanisme pencatatan yang dapat dipercaya.
+8. Masa simpan limbah mengikuti master yang telah diverifikasi.
+9. Perhitungan GRK menggunakan faktor emisi sesuai kategori dan tahun berlaku.
+10. Riwayat perhitungan tidak berubah hanya karena master data diperbarui.
+11. Pencadangan mencakup koleksi yang telah diinventarisasi.
+12. Pemulihan dapat diverifikasi dan tidak diam-diam meninggalkan data parsial.
+13. Metadata regulasi tidak dibuat berdasarkan asumsi.
+14. Seluruh modul utama tetap berfungsi.
+15. Seluruh hasil pengujian dilaporkan secara jujur.
+
+### 11. INSTRUKSI PENYELESAIAN
+
+Mulai dari pemeriksaan keseluruhan kode sumber proyek.
+
+Kerjakan berdasarkan prioritas:
+
+**P0 → P1 → P2 → Pengujian Final.**
+
+Jangan berhenti setelah menyusun daftar temuan.
+
+Jangan meminta pengguna memilih satu perbaikan apabila seluruh pekerjaan bisa dilaksanakan secara berurutan dengan aman.
+
+Apabila ada informasi atau dokumen yang belum tersedia, lanjutkan pekerjaan pada bagian yang tidak bergantung pada informasi tersebut dan tandai bagian yang belum dapat diselesaikan.
+
+**Prinsip utama: Data benar lebih penting daripada dashboard terlihat hijau. Keamanan data lebih penting daripada kemudahan akses. Kepatuhan harus berdasarkan standar yang sah dan terverifikasi.**
+
+Target akhir adalah aplikasi DEM yang stabil, aman, konsisten, dapat diaudit, serta siap digunakan untuk mendukung kegiatan pemantauan dan pengelolaan lingkungan PT Diva Kencana Borneo.

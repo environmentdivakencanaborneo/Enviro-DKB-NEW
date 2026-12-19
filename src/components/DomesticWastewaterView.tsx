@@ -14,17 +14,14 @@ import { domesticWastewaterService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
 import { triggerToast } from '../utils/errorHandler';
-import { isValidCalendarDate } from '../utils/validation';
 import {
   evaluateSampleCompliance,
   formatLocaleNumberStrict,
   formatStandardLimitDisplay,
-  getLiveEvaluation,
   parseStrictNumber,
   resolveEffectiveStandardsMap,
 } from '../utils/waterQualityEval';
 import StatusBadge from './StatusBadge';
-import { useFeatureFlags } from '../services/featureFlagService';
 import TableSkeleton from './TableSkeleton';
 import EmptyState from './EmptyState';
 import {
@@ -49,9 +46,6 @@ interface DomesticWastewaterViewProps {
   canOpenStandardsMaster?: boolean;
   onOpenStandardsMaster?: () => void;
   onUnauthorizedAction: (action: string) => void;
-  hasMoreOlder?: boolean;
-  isLoadingOlder?: boolean;
-  onLoadOlder?: () => void;
 }
 
 export default function DomesticWastewaterView({
@@ -64,18 +58,13 @@ export default function DomesticWastewaterView({
   canOpenStandardsMaster = false,
   onOpenStandardsMaster,
   onUnauthorizedAction,
-  hasMoreOlder = true,
-  isLoadingOlder = false,
-  onLoadOlder,
 }: DomesticWastewaterViewProps) {
-  const featureFlags = useFeatureFlags();
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('ALL');
   const [showModal, setShowModal] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<DomesticWastewaterData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
 
   const [date, setDate] = useState(todayLocalISO());
   const [facilityName, setFacilityName] = useState('IPAL Mess Karyawan');
@@ -195,13 +184,11 @@ export default function DomesticWastewaterView({
     setCorrectionReason('');
     setOfficer('');
     setNotes('');
-    setFormError(null);
   };
 
   const openCreate = () => {
     if (!canEdit) return onUnauthorizedAction('Tambah Pemantauan Air Limbah Domestik');
     resetForm();
-    setFormError(null);
     setShowModal(true);
   };
 
@@ -234,37 +221,18 @@ export default function DomesticWastewaterView({
     setCorrectionReason(item.correctionReason || '');
     setOfficer(item.officer);
     setNotes(item.notes || '');
-    setFormError(null);
     setShowModal(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Pemantauan Air Limbah Domestik');
-    if (isSaving) return;
-    setFormError(null);
-    if (!isValidCalendarDate(date)) {
-      const msg = 'Tanggal sampling tidak valid.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (!facilityName.trim() || !officer.trim()) {
-      const msg = 'Nama fasilitas IPAL dan petugas/lab penguji wajib diisi.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
     if (!areAllDomesticNumbersValid) {
-      const msg = 'Semua parameter angka IPAL domestik wajib diisi dengan angka valid (pH 0–14, nilai lain ≥ 0).';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
+      triggerToast('Semua parameter angka IPAL domestik wajib diisi dengan angka valid (pH 0–14, nilai lain ≥ 0).', 'warning');
       return;
     }
     if (editingId && !correctionReason.trim()) {
-      const msg = 'Alasan koreksi wajib diisi saat mengubah data IPAL domestik.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
+      triggerToast('Alasan koreksi wajib diisi saat mengubah data IPAL domestik.', 'warning');
       return;
     }
 
@@ -287,15 +255,11 @@ export default function DomesticWastewaterView({
         totalColiform: totalColiformNum!,
         debitM3Day: debitM3DayNum!,
         unitMap,
-        ...(featureFlags.serverEvaluation
-          ? {}
-          : {
-              complianceStatus: liveEval.domesticStatus,
-              evaluationStatus: liveEval.overall,
-              evaluationReason: liveEval.evaluationReason,
-              standardId: idList.join(',').slice(0, 120) || undefined,
-              standardBasis: liveEval.standardsBasis.slice(0, 280),
-            }),
+        complianceStatus: liveEval.domesticStatus,
+        evaluationStatus: liveEval.overall,
+        evaluationReason: liveEval.evaluationReason,
+        standardId: idList.join(',').slice(0, 120) || undefined,
+        standardBasis: liveEval.standardsBasis.slice(0, 280),
         officer: officer.trim(),
         notes: notes.trim() || undefined,
         ...(editingId && correctionReason.trim() ? { correctionReason: correctionReason.trim() } : {}),
@@ -310,9 +274,7 @@ export default function DomesticWastewaterView({
       setShowModal(false);
       resetForm();
     } catch (err: any) {
-      const msg = err?.message || 'Gagal menyimpan data air limbah domestik.';
-      setFormError(msg);
-      triggerToast(msg, 'error');
+      triggerToast(err?.message || 'Gagal menyimpan data air limbah domestik.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -321,7 +283,6 @@ export default function DomesticWastewaterView({
   const handleDelete = async () => {
     if (!deleteTarget) return;
     if (!canDelete) return onUnauthorizedAction('Hapus Pemantauan Air Limbah Domestik');
-    if (isSaving) return;
     try {
       setIsSaving(true);
       await domesticWastewaterService.delete(deleteTarget.id);
@@ -538,26 +499,14 @@ export default function DomesticWastewaterView({
                     <td className="p-3.5 text-right text-text-hi">{formatLocaleNumberStrict(item.totalColiform, 0, 0)}</td>
                     <td className="p-3.5 text-center font-sans" title={item.evaluationReason || undefined}>
                       <StatusBadge
-                        status={item.evaluationStatus || item.complianceStatus || 'Menunggu evaluasi server'}
-                        label={item.evaluationStatus || item.complianceStatus || 'Menunggu evaluasi server'}
+                        status={item.evaluationStatus || item.complianceStatus}
+                        label={item.evaluationStatus || item.complianceStatus}
                       />
                       {item.evaluationReason && (
-                        <span className="block text-[10.5px] text-text-low mt-0.5 max-w-[160px] truncate mx-auto">
+                        <span className="block text-[9px] text-text-low mt-0.5 max-w-[160px] truncate mx-auto">
                           {item.evaluationReason}
                         </span>
                       )}
-                      {standards.length > 0 && (() => {
-                        const liveEval = getLiveEvaluation('air_limbah_domestik', item, standards, internalThresholds);
-                        if (!liveEval.isStale) return null;
-                        return (
-                          <span
-                            className="block text-[10.5px] text-neon-amber font-semibold mt-0.5 max-w-[180px] truncate mx-auto"
-                            title={`Evaluasi tersimpan: ${liveEval.storedConclusion} → Evaluasi baku mutu saat ini: ${liveEval.live.overall}`}
-                          >
-                            Baku mutu diperbarui · Live: {liveEval.live.overall}
-                          </span>
-                        );
-                      })()}
                     </td>
                     <td className="p-3.5 text-center pr-5 font-sans">
                       <div className="flex items-center justify-center gap-1">
@@ -589,21 +538,6 @@ export default function DomesticWastewaterView({
             </table>
           )}
         </div>
-        {onLoadOlder && hasMoreOlder && (
-          <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[11px] text-text-low">
-              Tampilan awal memuat 12 bulan terakhir. Muat data historis sebelum periode tersebut jika diperlukan.
-            </span>
-            <button
-              type="button"
-              disabled={isLoadingOlder}
-              onClick={onLoadOlder}
-              className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
-            >
-              {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
-            </button>
-          </div>
-        )}
       </div>
 
       {showModal && (
@@ -697,18 +631,13 @@ export default function DomesticWastewaterView({
                   </div>
                   <p className="text-[11px] text-text-mid">{liveEval.evaluationReason}</p>
                 </div>
-                {formError && (
-                  <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/40 text-xs text-neon-red font-medium">
-                    {formError}
-                  </div>
-                )}
                 <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
                   <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
                     Batal
                   </button>
                   <button
                     type="submit"
-                    disabled={isSaving}
+                    disabled={isSaving || !areAllDomesticNumbersValid}
                     className="neon-btn-primary px-5 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50"
                   >
                     {isSaving ? 'Menyimpan...' : 'Simpan Data'}
@@ -729,10 +658,10 @@ export default function DomesticWastewaterView({
                 Data pemantauan <strong>{deleteTarget.facilityName}</strong> tanggal {deleteTarget.date} akan dihapus.
               </p>
               <div className="flex justify-end gap-2">
-                <button type="button" disabled={isSaving} onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">
+                <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
                   Batal
                 </button>
-                <button type="button" disabled={isSaving} onClick={handleDelete} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50">
+                <button type="button" disabled={isSaving} onClick={handleDelete} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer">
                   {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
                 </button>
               </div>

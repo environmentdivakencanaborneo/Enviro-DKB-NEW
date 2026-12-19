@@ -7,30 +7,19 @@
  * Safely converts any date/timestamp representation (string, number, Firestore Timestamp, Date)
  * into milliseconds since epoch (number).
  */
-export function getTimeMs(val: unknown): number {
+export function getTimeMs(val: any): number {
   if (!val) return 0;
-  if (typeof val === 'number') return Number.isFinite(val) ? val : 0;
+  if (typeof val === 'number') return val;
   if (typeof val === 'string') {
     const t = new Date(val).getTime();
-    return Number.isNaN(t) ? 0 : t;
+    return isNaN(t) ? 0 : t;
   }
-  if (val instanceof Date) {
-    const t = val.getTime();
-    return Number.isNaN(t) ? 0 : t;
+  if (typeof val.toMillis === 'function') return val.toMillis();
+  if (typeof val.toDate === 'function') return val.toDate().getTime();
+  if (typeof val.seconds === 'number') {
+    return val.seconds * 1000 + Math.floor((val.nanoseconds || 0) / 1000000);
   }
-  if (typeof val === 'object') {
-    const rec = val as Record<string, unknown>;
-    if (typeof rec.toMillis === 'function') return Number((rec.toMillis as () => number)()) || 0;
-    if (typeof rec.toDate === 'function') return (rec.toDate as () => Date)().getTime() || 0;
-    if (typeof rec.seconds === 'number') {
-      const nanos = typeof rec.nanoseconds === 'number' ? rec.nanoseconds : 0;
-      return rec.seconds * 1000 + Math.floor(nanos / 1000000);
-    }
-    if (typeof rec._seconds === 'number') {
-      const nanos = typeof rec._nanoseconds === 'number' ? rec._nanoseconds : 0;
-      return rec._seconds * 1000 + Math.floor(nanos / 1000000);
-    }
-  }
+  if (val instanceof Date) return val.getTime();
   return 0;
 }
 
@@ -196,23 +185,5 @@ export function getDayNameIndonesian(dateStr: string): string {
   const dt = new Date(Date.UTC(y, m - 1, d, 12, 0, 0));
   const days = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
   return days[dt.getUTCDay()] || '';
-}
-
-/**
- * Menormalkan input jam sampling (mendukung pemisah ":" maupun ".", serta jam 1 digit mis. "8:00" / "08.00")
- * menjadi format standar "HH:mm". Mengembalikan `fallback` jika string kosong atau di luar rentang 00:00–23:59.
- */
-export function normalizeSampleTimeHHmm(raw?: string, fallback = ''): string {
-  const trimmed = (raw || '').trim();
-  if (!trimmed) return fallback;
-  const colonNormalized = trimmed.replace(/\./g, ':');
-  const m = colonNormalized.match(/^(\d{1,2}):(\d{2})$/);
-  if (!m) return fallback;
-  const hour = Number(m[1]);
-  const minute = Number(m[2]);
-  if (!Number.isInteger(hour) || !Number.isInteger(minute) || hour < 0 || hour > 23 || minute < 0 || minute > 59) {
-    return fallback;
-  }
-  return `${String(hour).padStart(2, '0')}:${String(minute).padStart(2, '0')}`;
 }
 

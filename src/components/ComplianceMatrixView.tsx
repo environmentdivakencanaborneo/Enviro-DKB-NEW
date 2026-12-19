@@ -11,14 +11,11 @@ import ModuleErrorBoundary from './ModuleErrorBoundary';
 import StatusBadge from './StatusBadge';
 import EmptyState from './EmptyState';
 import TableSkeleton from './TableSkeleton';
-import { triggerToast } from '../utils/errorHandler';
 
 interface ComplianceMatrixViewProps {
   data: ComplianceMatrixData[];
   isLoading: boolean;
-  canCreate?: boolean;
   canEdit?: boolean;
-  canEditFull?: boolean;
   canDelete?: boolean;
   onUnauthorizedAction: (action: string) => void;
 }
@@ -26,14 +23,10 @@ interface ComplianceMatrixViewProps {
 export default function ComplianceMatrixView({ 
   data, 
   isLoading, 
-  canCreate = false,
   canEdit = false, 
-  canEditFull,
   canDelete,
   onUnauthorizedAction 
 }: ComplianceMatrixViewProps) {
-  const allowedCreate = canCreate;
-  const allowedFullEdit = canEditFull ?? canCreate;
   const allowedDelete = canDelete ?? false;
   const [searchQuery, setSearchQuery] = useState('');
   const [periodFilter, setPeriodFilter] = useState('All');
@@ -42,9 +35,6 @@ export default function ComplianceMatrixView({
   
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const [formData, setFormData] = useState<Partial<ComplianceMatrixData>>({
     period: 'H1-' + new Date().getFullYear(),
@@ -84,87 +74,28 @@ export default function ComplianceMatrixView({
     : 0;
 
   const handleSave = async () => {
-    if (editingId) {
-      if (!canEdit && !allowedFullEdit) return onUnauthorizedAction("Simpan Matriks Ketaatan");
-    } else {
-      if (!allowedCreate) return onUnauthorizedAction("Tambah Evaluasi RKL-RPL (Khusus Environment Superintendent ke atas)");
-    }
-    if (isSubmitting) return;
-    setFormError(null);
-
-    const period = (formData.period || '').trim();
-    const impactDetails = (formData.impactDetails || '').trim();
-    const target = (formData.target || '').trim();
-    const evidenceUrl = (formData.evidenceUrl || '').trim();
-    const notes = (formData.notes || '').trim();
-
-    if ((!editingId || allowedFullEdit) && (!period || !impactDetails || !target)) {
-      const msg = 'Periode evaluasi, rincian dampak, dan target pemenuhan wajib diisi lengkap.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (evidenceUrl && !/^https?:\/\//i.test(evidenceUrl)) {
-      const msg = 'Tautan bukti ketaatan harus diawali http:// atau https://.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-
-    const { id: _id, createdAt: _ca, createdBy: _cb, updatedAt: _ua, updatedBy: _ub, ...rest } = formData as any;
-
+    if (!canEdit) return onUnauthorizedAction("Simpan Matriks Ketaatan");
+    
     try {
-      setIsSubmitting(true);
       if (editingId) {
-        const updatePayload = allowedFullEdit
-          ? {
-              ...rest,
-              period,
-              impactDetails,
-              target,
-              evidenceUrl,
-              notes,
-            }
-          : {
-              evidenceUrl,
-              notes,
-            };
-        await complianceMatrixService.update(editingId, updatePayload);
+        await complianceMatrixService.update(editingId, formData);
       } else {
-        await complianceMatrixService.add({
-          ...rest,
-          period,
-          impactDetails,
-          target,
-          evidenceUrl,
-          notes,
-        });
+        await complianceMatrixService.add(formData as any);
       }
-      triggerToast('Evaluasi matriks ketaatan berhasil disimpan.', 'success');
       setFormOpen(false);
       setEditingId(null);
-      setFormError(null);
     } catch (error: any) {
-      const msg = "Gagal menyimpan data: " + (error?.message || 'Error');
-      setFormError(msg);
-      triggerToast(msg, 'error');
-    } finally {
-      setIsSubmitting(false);
+      alert("Gagal menyimpan data: " + error.message);
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!allowedDelete) return onUnauthorizedAction("Hapus Item Matriks Ketaatan");
-    if (isDeleting) return;
     try {
-      setIsDeleting(true);
       await complianceMatrixService.delete(id);
-      triggerToast('Item matriks ketaatan berhasil dihapus.', 'success');
       setDeleteConfirm(null);
     } catch (e: any) {
-      triggerToast("Gagal menghapus: " + (e?.message || 'Error'), 'error');
-    } finally {
-      setIsDeleting(false);
+      alert("Gagal menghapus: " + e.message);
     }
   };
 
@@ -196,9 +127,8 @@ export default function ComplianceMatrixView({
             </button>
             <button 
               onClick={() => {
-                if (!allowedCreate) return onUnauthorizedAction("Tambah Evaluasi RKL-RPL (Khusus Environment Superintendent ke atas)");
+                if (!canEdit) return onUnauthorizedAction("Tambah Evaluasi RKL-RPL");
                 setEditingId(null);
-                setFormError(null);
                 setFormData({
                   period: periods.length > 0 ? periods[0] : 'H1-' + new Date().getFullYear(),
                   aspect: 'Kualitas Air',
@@ -320,10 +250,10 @@ export default function ComplianceMatrixView({
                   <div className="flex flex-col lg:flex-row gap-5 justify-between">
                     <div className="flex-1 space-y-3.5">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold font-mono uppercase tracking-wider bg-neon-cyan/15 text-neon-cyan border border-neon-cyan/30">
+                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold font-mono uppercase tracking-wider bg-neon-cyan/15 text-neon-cyan border border-neon-cyan/30">
                           {item.period}
                         </span>
-                        <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-bg-2 border border-border-subtle text-text-mid">
+                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-bg-2 border border-border-subtle text-text-mid">
                           {item.aspect}
                         </span>
                         <StatusBadge status={badgeStatus} label={item.status} size="xs" />
@@ -364,7 +294,6 @@ export default function ComplianceMatrixView({
                         onClick={() => {
                           if (!canEdit) return onUnauthorizedAction("Edit Matriks");
                           setEditingId(item.id);
-                          setFormError(null);
                           setFormData(item);
                           setFormOpen(true);
                         }}
@@ -407,20 +336,15 @@ export default function ComplianceMatrixView({
                   </button>
                 </div>
                 <div className="p-6 overflow-y-auto text-left space-y-5">
-                  {editingId && !allowedFullEdit && (
-                    <div className="p-3 rounded-xl bg-neon-cyan/10 border border-neon-cyan/25 text-xs text-neon-cyan">
-                      Mode Operator/Foreman: Anda dapat memperbarui tautan bukti ketaatan dan catatan tambahan. Perubahan rincian dampak, target, atau status memerlukan Environment Superintendent ke atas.
-                    </div>
-                  )}
                   
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
                     <div>
                       <label className="block text-[10px] font-bold text-text-low mb-1.5 tracking-wider">PERIODE EVALUASI</label>
-                      <input type="text" disabled={Boolean(editingId) && !allowedFullEdit} value={formData.period} onChange={e => setFormData({...formData, period: e.target.value})} className="w-full p-2.5 text-sm font-mono disabled:opacity-60 disabled:cursor-not-allowed" placeholder="H1-2026" />
+                      <input type="text" value={formData.period} onChange={e => setFormData({...formData, period: e.target.value})} className="w-full p-2.5 text-sm font-mono" placeholder="H1-2026" />
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-text-low mb-1.5 tracking-wider">ASPEK LINGKUNGAN</label>
-                      <select disabled={Boolean(editingId) && !allowedFullEdit} value={formData.aspect} onChange={e => setFormData({...formData, aspect: e.target.value as any})} className="w-full p-2.5 text-sm cursor-pointer font-medium disabled:opacity-60 disabled:cursor-not-allowed">
+                      <select value={formData.aspect} onChange={e => setFormData({...formData, aspect: e.target.value as any})} className="w-full p-2.5 text-sm cursor-pointer font-medium">
                         <option value="Kualitas Air">Kualitas Air</option>
                         <option value="Kualitas Udara/Emisi">Kualitas Udara/Emisi</option>
                         <option value="Pengelolaan Limbah B3">Pengelolaan Limbah B3</option>
@@ -431,7 +355,7 @@ export default function ComplianceMatrixView({
                     </div>
                     <div>
                       <label className="block text-[10px] font-bold text-text-low mb-1.5 tracking-wider">STATUS EVALUASI</label>
-                      <select disabled={Boolean(editingId) && !allowedFullEdit} value={formData.status} onChange={e => setFormData({...formData, status: e.target.value as any})} className="w-full p-2.5 text-sm cursor-pointer font-medium disabled:opacity-60 disabled:cursor-not-allowed">
+                      <select value={formData.status} onChange={e => setFormData({...formData, status: e.target.value as any})} className="w-full p-2.5 text-sm cursor-pointer font-medium">
                         <option value="Taat">Taat</option>
                         <option value="Belum Taat">Belum Taat</option>
                         <option value="Tidak Taat">Tidak Taat</option>
@@ -442,12 +366,12 @@ export default function ComplianceMatrixView({
 
                   <div>
                     <label className="block text-[10px] font-bold text-text-low mb-1.5 tracking-wider">RINCIAN DAMPAK (SUMBER DARI MATRIKS)</label>
-                    <textarea disabled={Boolean(editingId) && !allowedFullEdit} value={formData.impactDetails} onChange={e => setFormData({...formData, impactDetails: e.target.value})} rows={3} className="w-full p-2.5 text-sm resize-none disabled:opacity-60 disabled:cursor-not-allowed" placeholder="Penurunan Kualitas Air Permukaan akibat erosi tanah terbuka..." />
+                    <textarea value={formData.impactDetails} onChange={e => setFormData({...formData, impactDetails: e.target.value})} rows={3} className="w-full p-2.5 text-sm resize-none" placeholder="Penurunan Kualitas Air Permukaan akibat erosi tanah terbuka..." />
                   </div>
 
                   <div>
                     <label className="block text-[10px] font-bold text-text-low mb-1.5 tracking-wider">TARGET PEMENUHAN (PARAMETER & BAKU MUTU)</label>
-                    <textarea disabled={Boolean(editingId) && !allowedFullEdit} value={formData.target} onChange={e => setFormData({...formData, target: e.target.value})} rows={3} className="w-full p-2.5 text-sm resize-none disabled:opacity-60 disabled:cursor-not-allowed" placeholder="TSS < 300 mg/L, pH 6-9 sesuai PerGub Kaltim..." />
+                    <textarea value={formData.target} onChange={e => setFormData({...formData, target: e.target.value})} rows={3} className="w-full p-2.5 text-sm resize-none" placeholder="TSS < 300 mg/L, pH 6-9 sesuai PerGub Kaltim..." />
                   </div>
 
                   <div>
@@ -460,21 +384,15 @@ export default function ComplianceMatrixView({
                     <input type="text" value={formData.notes} onChange={e => setFormData({...formData, notes: e.target.value})} className="w-full p-2.5 text-sm" placeholder="Masih dalam tahap perbaikan Settling Pond..." />
                   </div>
 
-                  {formError && (
-                    <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/40 text-xs text-neon-red font-medium">
-                      {formError}
-                    </div>
-                  )}
-
                 </div>
                 <div className="p-4 border-t border-border-subtle flex justify-end gap-2.5 shrink-0 bg-bg-1/70 rounded-b-[20px]">
                   <button onClick={() => setFormOpen(false)} className="px-5 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi rounded-xl transition-all cursor-pointer">Batal</button>
                   <button 
                     onClick={handleSave}
-                    disabled={isSubmitting}
+                    disabled={!formData.period || !formData.impactDetails || !formData.target}
                     className="px-5 py-2.5 text-xs font-bold neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer"
                   >
-                    {isSubmitting ? 'Menyimpan...' : 'Simpan Evaluasi'}
+                    Simpan Evaluasi
                   </button>
                 </div>
               </div>
@@ -493,8 +411,8 @@ export default function ComplianceMatrixView({
                 </h3>
                 <p className="text-xs text-text-mid mt-4 leading-relaxed">{deleteConfirm.message}</p>
                 <div className="flex gap-2.5 justify-end mt-6">
-                  <button type="button" disabled={isDeleting} onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer disabled:opacity-50">Batal</button>
-                  <button type="button" disabled={isDeleting} onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs font-bold neon-btn-danger rounded-xl cursor-pointer disabled:opacity-50">{isDeleting ? 'Menghapus...' : 'Hapus Permanen'}</button>
+                  <button onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer">Batal</button>
+                  <button onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs font-bold neon-btn-danger rounded-xl cursor-pointer">Hapus Permanen</button>
                 </div>
               </div>
             </div>

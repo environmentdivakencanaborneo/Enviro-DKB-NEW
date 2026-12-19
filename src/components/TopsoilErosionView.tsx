@@ -12,8 +12,6 @@ import { TopsoilErosionData } from '../types';
 import { topsoilErosionService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
-import { isValidCalendarDate } from '../utils/validation';
-import { handleGlobalError } from '../utils/errorHandler';
 import {
   NEON_CHART,
   NEON_TOOLTIP_CONTENT_STYLE,
@@ -63,7 +61,6 @@ export default function TopsoilErosionView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<TopsoilErosionData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [date, setDate] = useState(todayLocalISO());
@@ -121,42 +118,17 @@ export default function TopsoilErosionView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Data Topsoil & Erosi');
-    if (isSaving) return;
-    setErrorMsg(null);
-
-    if (!isValidCalendarDate(date)) {
-      setErrorMsg('Tanggal pencatatan topsoil tidak valid.');
-      return;
-    }
-    if (blockLocation.trim().length < 2) {
-      setErrorMsg('Lokasi blok / pit / bank wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (mitigationAction.trim().length < 2) {
-      setErrorMsg('Tindakan mitigasi erosi wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (officer.trim().length < 2) {
-      setErrorMsg('Nama petugas pengawas wajib diisi minimal 2 karakter.');
-      return;
-    }
-    const nums = [topsoilVolumeM3, stockpileUsedM3, cumulativeBalanceM3, thicknessCm, coverCropAreaHa].map(Number);
-    if (nums.some((n) => !Number.isFinite(n) || n < 0)) {
-      setErrorMsg('Volume topsoil, saldo bank, ketebalan, dan luas cover crop harus berupa angka >= 0.');
-      return;
-    }
-    const [volM3, usedM3, balM3, thickCm, coverHa] = nums;
-
     setIsSaving(true);
+    setErrorMsg(null);
     try {
       const payload: Omit<TopsoilErosionData, 'id'> = {
         date,
         blockLocation: blockLocation.trim(),
-        topsoilVolumeM3: volM3,
-        stockpileUsedM3: usedM3,
-        cumulativeBalanceM3: balM3,
-        thicknessCm: thickCm,
-        coverCropAreaHa: coverHa,
+        topsoilVolumeM3: Number(topsoilVolumeM3),
+        stockpileUsedM3: Number(stockpileUsedM3),
+        cumulativeBalanceM3: Number(cumulativeBalanceM3),
+        thicknessCm: Number(thicknessCm),
+        coverCropAreaHa: Number(coverCropAreaHa),
         erosionSeverity,
         mitigationAction: mitigationAction.trim(),
         officer: officer.trim(),
@@ -482,7 +454,7 @@ export default function TopsoilErosionView({
                   <textarea rows={2} value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full px-3 py-2 text-xs" />
                 </div>
                 <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
-                  <button type="button" disabled={isSaving} onClick={() => setShowModal(false)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer disabled:opacity-50">Batal</button>
+                  <button type="button" onClick={() => setShowModal(false)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer">Batal</button>
                   <button type="submit" disabled={isSaving} className="px-5 py-2 rounded-xl neon-btn-primary text-xs cursor-pointer disabled:opacity-50">
                     {isSaving ? 'Menyimpan...' : 'Simpan Data'}
                   </button>
@@ -500,27 +472,8 @@ export default function TopsoilErosionView({
               <h3 className="text-sm font-bold font-heading text-text-hi">Hapus Data Topsoil &amp; Erosi?</h3>
               <p className="text-xs text-text-mid">Hapus rekaman blok <strong className="text-text-hi">{deleteTarget.blockLocation}</strong> tanggal <span className="font-mono">{deleteTarget.date}</span>?</p>
               <div className="flex justify-end gap-2">
-                <button type="button" disabled={isDeleting} onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer disabled:opacity-50">Batal</button>
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={async () => {
-                    if (!canDelete || isDeleting) return;
-                    setIsDeleting(true);
-                    try {
-                      await topsoilErosionService.delete(deleteTarget.id);
-                      setDeleteTarget(null);
-                    } catch (err) {
-                      handleGlobalError(err, 'Hapus Data Topsoil & Erosi');
-                      setDeleteTarget(null);
-                    } finally {
-                      setIsDeleting(false);
-                    }
-                  }}
-                  className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer disabled:opacity-50"
-                >
-                  {isDeleting ? 'Menghapus...' : 'Hapus'}
-                </button>
+                <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-text-mid hover:text-text-hi text-xs font-semibold cursor-pointer">Batal</button>
+                <button onClick={async () => { await topsoilErosionService.delete(deleteTarget.id); setDeleteTarget(null); }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
               </div>
             </div>
           </div>

@@ -6,27 +6,12 @@
 import React, { useState, useMemo } from 'react';
 import ModalPortal from './ModalPortal';
 import NurseryStockOutForm from './NurseryStockOutForm';
-import {
-  NurseryData,
-  NurseryStockOut,
-  ReclamationAssessment,
-  ReclamationAssessmentScore,
-  ReclamationCriteriaMaster,
-  ReclamationCriterionItem,
-  ReclamationGuarantee,
-  ReclamationPlan,
-} from '../types';
+import { NurseryData, NurseryStockOut, ReclamationPlan, ReclamationGuarantee } from '../types';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO, daysUntilLocal } from '../utils/dateUtils';
 import { calculateGuaranteeMetrics } from '../utils/guaranteeMetrics';
-import { calculateReclamationMetrics } from '../utils/reclamationAssessment';
-import {
-  DEFAULT_RECLAMATION_CRITERIA,
-  reclamationAssessmentService,
-  reclamationCriteriaService,
-} from '../services/dbService';
-import { handleGlobalError, triggerToast } from '../utils/errorHandler';
-import { Landmark, ClipboardCheck, Settings2 } from 'lucide-react';
+import { triggerToast } from '../utils/errorHandler';
+import { Landmark } from 'lucide-react';
 import { 
   Plus, 
   Search, 
@@ -36,10 +21,14 @@ import {
   FileCheck2, 
   ShieldAlert, 
   Calendar, 
+  TrendingUp, 
   MapPin, 
   AlertCircle,
   ArrowRight,
+  CheckCircle2,
+  DollarSign,
   Activity,
+  Check,
   Pencil,
   ArrowUpDown
 } from 'lucide-react';
@@ -63,8 +52,6 @@ export function getGuaranteeYear(g: ReclamationGuarantee): number | null {
 
 interface ReclamationViewProps {
   canEdit?: boolean;
-  canEditGuarantee?: boolean;
-  canViewGuarantees?: boolean;
   canDelete?: boolean;
   onUnauthorizedAction?: (msg: string) => void;
   nursery: NurseryData[];
@@ -84,17 +71,11 @@ interface ReclamationViewProps {
   onUpdateGuarantee?: (id: string, item: any) => void;
   onDeleteGuarantee: (id: string) => void;
   onOpenGuaranteesModule?: () => void;
-  reclamationCriteria?: ReclamationCriteriaMaster;
-  reclamationAssessments?: ReclamationAssessment[];
-  canManageMaster?: boolean;
 }
 
 export default function ReclamationView({
   canEdit = false,
-  canEditGuarantee,
-  canViewGuarantees = true,
   canDelete = false,
-  canManageMaster,
   onUnauthorizedAction = () => {},
 
   nursery,
@@ -104,8 +85,6 @@ export default function ReclamationView({
   onDeleteNurseryStockOut,
   plans,
   guarantees,
-  reclamationCriteria,
-  reclamationAssessments = [],
   onAddNursery,
   onUpdateNursery,
   onDeleteNursery,
@@ -117,10 +96,7 @@ export default function ReclamationView({
   onDeleteGuarantee,
   onOpenGuaranteesModule
 }: ReclamationViewProps) {
-  const allowViewGuarantees = canViewGuarantees;
-  const allowEditGuarantee = canEditGuarantee ?? canEdit;
-  const allowMasterEdit = canManageMaster ?? allowEditGuarantee;
-  const [activeTab, setActiveTab] = useState<'nursery' | 'plans' | 'assessments' | 'guarantees'>('nursery');
+  const [activeTab, setActiveTab] = useState<'nursery' | 'plans' | 'guarantees'>('nursery');
   const [deleteConfirm, setDeleteConfirm] = useState<{
     id: string;
     type: 'nursery' | 'nurseryStockOut' | 'plan' | 'reset-plan' | 'guarantee';
@@ -151,27 +127,9 @@ export default function ReclamationView({
   const [nStatus, setNStatus] = useState<any>('Healthy');
   const [nLoc, setNLoc] = useState('Nursery Blok A Barat');
   const [nDate, setNDate] = useState(todayLocalISO());
-  const [nurseryFormError, setNurseryFormError] = useState<string | null>(null);
-  const [isNurserySubmitting, setIsNurserySubmitting] = useState(false);
-
-  const resetNurseryForm = () => {
-    setEditingNurseryId(null);
-    setNurseryFormError(null);
-    setNPlantType('Sengon Laut (Falcataria moluccana)');
-    setNCustomPlantType('');
-    setNQuantity(5000);
-    setNSource('Pembibitan Lokal Mandiri');
-    setNAge(12);
-    setNHeight(40);
-    setNStatus('Healthy');
-    setNLoc('Nursery Blok A Barat');
-    setNDate(todayLocalISO());
-  };
 
   // PLANS STATE
   const [showPlanForm, setShowPlanForm] = useState(false);
-  const [planFormError, setPlanFormError] = useState<string | null>(null);
-  const [isPlanSubmitting, setIsPlanSubmitting] = useState(false);
   const [planSearch, setPlanSearch] = useState('');
   // Forms tab switcher
   const [planFormTab, setPlanFormTab] = useState<'rencana' | 'realisasi'>('rencana');
@@ -204,77 +162,13 @@ export default function ReclamationView({
   // DELETE CONFIRMATION STATE
   const [isProcessing, setIsProcessing] = useState(false);
 
-  // PENILAIAN KEBERHASILAN REKLAMASI STATE (D-05)
-  const effectiveCriteriaMaster = reclamationCriteria ?? DEFAULT_RECLAMATION_CRITERIA;
-  const [showCriteriaEditor, setShowCriteriaEditor] = useState(false);
-  const [critBasis, setCritBasis] = useState(effectiveCriteriaMaster.regulationBasis);
-  const [critItems, setCritItems] = useState<ReclamationCriterionItem[]>(effectiveCriteriaMaster.criteria || []);
-  const [isSavingCriteria, setIsSavingCriteria] = useState(false);
-
-  const [showAssessmentForm, setShowAssessmentForm] = useState(false);
-  const [editingAssessmentId, setEditingAssessmentId] = useState<string | null>(null);
-  const [aPlanId, setAPlanId] = useState('');
-  const [aBlockName, setABlockName] = useState('');
-  const [aDate, setADate] = useState(todayLocalISO());
-  const [aAssessor, setAAssessor] = useState('');
-  const [aAreaHa, setAAreaHa] = useState<string>('');
-  const [aPlantedCount, setAPlantedCount] = useState<string>('');
-  const [aAliveCount, setAAliveCount] = useState<string>('');
-  const [aCriteriaScores, setACriteriaScores] = useState<ReclamationAssessmentScore[]>([]);
-  const [aStatus, setAStatus] = useState<'Draft' | 'Final'>('Draft');
-  const [aEvidenceUrl, setAEvidenceUrl] = useState('');
-  const [aNotes, setANotes] = useState('');
-  const [assessmentFormError, setAssessmentFormError] = useState<string | null>(null);
-  const [criteriaFormError, setCriteriaFormError] = useState<string | null>(null);
-  const [isSavingAssessment, setIsSavingAssessment] = useState(false);
-  const [deleteAssessmentTarget, setDeleteAssessmentTarget] = useState<ReclamationAssessment | null>(null);
-
-  const buildInitialScoresFromMaster = (existing?: ReclamationAssessmentScore[]): ReclamationAssessmentScore[] => {
-    const existingMap = new Map((existing || []).map((s) => [s.criterionId, s]));
-    return (effectiveCriteriaMaster.criteria || []).map((c) => {
-      const prev = existingMap.get(c.id);
-      return {
-        criterionId: c.id,
-        label: `${c.category} — ${c.indicator}`,
-        scorePct: prev ? prev.scorePct : null,
-        weightPct: c.weightPct ?? null,
-        notes: prev?.notes,
-      };
-    });
-  };
-
-  const resetAssessmentForm = () => {
-    setEditingAssessmentId(null);
-    setAPlanId('');
-    setABlockName('');
-    setADate(todayLocalISO());
-    setAAssessor('');
-    setAAreaHa('');
-    setAPlantedCount('');
-    setAAliveCount('');
-    setACriteriaScores(buildInitialScoresFromMaster());
-    setAStatus('Draft');
-    setAEvidenceUrl('');
-    setANotes('');
-  };
-
-  const liveAssessmentMetrics = useMemo(() => {
-    return calculateReclamationMetrics({
-      areaHa: Number(aAreaHa) || 0,
-      plantedCount: Number(aPlantedCount) || 0,
-      aliveCount: Number(aAliveCount) || 0,
-      criteriaScores: aCriteriaScores,
-    });
-  }, [aAreaHa, aPlantedCount, aAliveCount, aCriteriaScores]);
-
   // GUARANTEES STATE
   const [showGuaranteeForm, setShowGuaranteeForm] = useState(false);
-  const [guaranteeFormError, setGuaranteeFormError] = useState<string | null>(null);
   const [isSubmittingGuarantee, setIsSubmittingGuarantee] = useState(false);
   // Forms
   const [gNo, setGNo] = useState('');
   const [gPeriodYear, setGPeriodYear] = useState<number | ''>(new Date().getFullYear());
-  const [gType, setGType] = useState<string>('Time Deposit');
+  const [gType, setGType] = useState<'Bank Guarantee' | 'Time Deposit' | 'Environmental Bond'>('Time Deposit');
   const [gBankType, setGBankType] = useState<'Bank Pemerintah' | 'Lainnya'>('Bank Pemerintah');
   const [gCategory, setGCategory] = useState<'Jaminan Reklamasi' | 'Jaminan Pascatambang'>('Jaminan Reklamasi');
   const [gValue, setGValue] = useState(500000000);
@@ -290,7 +184,6 @@ export default function ReclamationView({
 
   const resetGuaranteeForm = () => {
     setEditingGuaranteeId(null);
-    setGuaranteeFormError(null);
     setGNo('');
     setGPeriodYear(new Date().getFullYear());
     setGType('Time Deposit');
@@ -304,23 +197,8 @@ export default function ReclamationView({
   };
 
   const startEditNursery = (item: NurseryData) => {
-    if (!canEdit) return onUnauthorizedAction("Ubah Data Nursery/Bibit");
-    setNurseryFormError(null);
     setEditingNurseryId(item.id);
-    const presets = [
-      'Sengon Laut (Falcataria moluccana)',
-      'Acacia mangium',
-      'Trembesi (Samanea saman)',
-      'Mahoni (Swietenia mahagoni)',
-      'Johar (Senna siamea)',
-    ];
-    if (presets.includes(item.plantType)) {
-      setNPlantType(item.plantType);
-      setNCustomPlantType('');
-    } else {
-      setNPlantType('Lainnya');
-      setNCustomPlantType(item.plantType);
-    }
+    setNPlantType(item.plantType);
     setNQuantity(item.quantity);
     setNSource(item.source);
     setNAge(item.ageWeeks);
@@ -332,8 +210,6 @@ export default function ReclamationView({
   };
 
   const startEditGuarantee = (item: ReclamationGuarantee) => {
-    if (!allowEditGuarantee) return onUnauthorizedAction("Ubah Jaminan Reklamasi");
-    setGuaranteeFormError(null);
     setEditingGuaranteeId(item.id);
     setGNo(item.guaranteeNo);
     setGPeriodYear(item.periodYear ?? (Number(item.issuedDate?.slice(0, 4)) || new Date().getFullYear()));
@@ -349,8 +225,6 @@ export default function ReclamationView({
   };
 
   const startEditPlan = (item: ReclamationPlan) => {
-    if (!canEdit) return onUnauthorizedAction("Ubah Rencana Reklamasi");
-    setPlanFormError(null);
     setEditingPlanId(item.id);
     setPArea(item.areaName);
     setPSize(item.sizeHa);
@@ -366,78 +240,33 @@ export default function ReclamationView({
   };
 
   // Submit Nursery
-  const handleNurserySubmit = async (e: React.FormEvent) => {
+  const handleNurserySubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit) return onUnauthorizedAction("Simpan Data Nursery/Bibit");
-    if (isNurserySubmitting) return;
-    setNurseryFormError(null);
-
-    const failNursery = (msg: string) => {
-      setNurseryFormError(msg);
-      triggerToast(msg, 'warning');
-    };
-
-    const finalPlantType = nPlantType === 'Lainnya' ? nCustomPlantType.trim() : nPlantType.trim();
-    if (finalPlantType.length < 2) {
-      failNursery("Jenis bibit tanaman wajib diisi minimal 2 karakter.");
-      return;
-    }
-    const qtyNum = Number(nQuantity);
-    if (!Number.isInteger(qtyNum) || qtyNum < 0) {
-      failNursery("Jumlah bibit harus berupa bilangan bulat non-negatif.");
-      return;
-    }
-    if (!nSource.trim() || nSource.trim().length < 2) {
-      failNursery("Sumber / penyedia bibit minimal 2 karakter.");
-      return;
-    }
-    const ageNum = Number(nAge);
-    if (!Number.isFinite(ageNum) || ageNum < 0) {
-      failNursery("Umur semai tidak boleh negatif.");
-      return;
-    }
-    const heightNum = Number(nHeight);
-    if (!Number.isFinite(heightNum) || heightNum < 0) {
-      failNursery("Rata-rata tinggi bibit tidak boleh negatif.");
-      return;
-    }
-    if (!nLoc.trim() || nLoc.trim().length < 2) {
-      failNursery("Lokasi bedeng nursery minimal 2 karakter.");
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(nDate)) {
-      failNursery("Format tanggal masuk harus YYYY-MM-DD.");
-      return;
-    }
-
+    const finalPlantType = nPlantType === 'Lainnya' ? (nCustomPlantType.trim() || 'Lainnya') : nPlantType;
     const payload = {
       plantType: finalPlantType,
-      quantity: qtyNum,
-      source: nSource.trim(),
-      ageWeeks: ageNum,
-      heightCm: heightNum,
+      quantity: Number(nQuantity),
+      source: nSource,
+      ageWeeks: Number(nAge),
+      heightCm: Number(nHeight),
       status: nStatus,
-      location: nLoc.trim(),
+      location: nLoc,
       dateIn: nDate
     };
 
-    try {
-      setIsNurserySubmitting(true);
-      if (editingNurseryId) {
-        if (onUpdateNursery) {
-          await onUpdateNursery(editingNurseryId, payload);
-        }
-      } else {
-        await onAddNursery(payload);
+    if (editingNurseryId) {
+      if (onUpdateNursery) {
+        onUpdateNursery(editingNurseryId, payload);
       }
+      setEditingNurseryId(null);
+    } else {
+      onAddNursery(payload);
+    }
 
-      resetNurseryForm();
-      setShowNurseryForm(false);
-      triggerToast('Data berhasil disimpan.', 'success');
-    } catch (err) {
-      setNurseryFormError(err instanceof Error ? err.message : 'Gagal menyimpan data bibit nursery.');
-    } finally {
-      setIsNurserySubmitting(false);
+    setShowNurseryForm(false);
+    setNCustomPlantType('');
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('coal_monitor_toast', { detail: { message: 'Data berhasil disimpan.', type: 'success' } }));
     }
   };
 
@@ -461,146 +290,87 @@ export default function ReclamationView({
   };
 
   // Submit Plan (Rencana / Realisasi)
-  const handlePlanSubmit = async (e: React.FormEvent) => {
+  const handlePlanSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!canEdit) return onUnauthorizedAction("Simpan Rencana/Realisasi Reklamasi");
-    if (isPlanSubmitting) return;
-    setPlanFormError(null);
-    const failPlan = (msg: string) => {
-      setPlanFormError(msg);
-      triggerToast(msg, 'warning');
-    };
     if (planFormTab === 'rencana') {
       if (!pArea || pArea.trim().length < 2) {
-        failPlan("Nama area wajib diisi (minimal 2 karakter).");
+        alert("Nama area wajib diisi (minimal 2 karakter).");
         return;
       }
       if (!pPlants || pPlants.trim().length < 2) {
-        failPlan("Jenis tanaman wajib diisi (minimal 2 karakter).");
+        alert("Jenis tanaman wajib diisi (minimal 2 karakter).");
         return;
       }
       if (!pMethod || pMethod.trim().length < 2) {
-        failPlan("Metode rencana kerja wajib diisi (minimal 2 karakter).");
+        alert("Metode rencana kerja wajib diisi (minimal 2 karakter).");
         return;
       }
       if (!pPic || pPic.trim().length < 2) {
-        failPlan("Nama PIC penanggung jawab wajib diisi (minimal 2 karakter).");
+        alert("Nama PIC penanggung jawab wajib diisi (minimal 2 karakter).");
         return;
       }
-      const sizeNum = Number(pSize);
-      const yearNum = Number(pYear);
-      const costNum = Number(pCost);
-      if (!Number.isFinite(sizeNum) || sizeNum < 0) {
-        failPlan("Luas target rencana harus berupa angka >= 0.");
+      if (Number(pSize) < 0) {
+        alert("Luas target rencana tidak boleh negatif.");
         return;
       }
-      if (!Number.isInteger(yearNum) || yearNum < 2000 || yearNum > 2100) {
-        failPlan("Tahun target harus bilangan bulat antara 2000 dan 2100.");
+      if (Number(pYear) < 2000 || Number(pYear) > 2100) {
+        alert("Tahun target harus antara 2000 dan 2100.");
         return;
       }
-      if (!Number.isFinite(costNum) || costNum < 0) {
-        failPlan("Estimasi biaya harus berupa angka >= 0.");
+      if (Number(pCost) < 0) {
+        alert("Estimasi biaya tidak boleh negatif.");
         return;
       }
 
       const payload = {
         areaName: pArea.trim(),
-        sizeHa: sizeNum,
-        targetYear: yearNum,
+        sizeHa: Number(pSize) || 0,
+        targetYear: Number(pYear) || 2026,
         plantType: pPlants.trim(),
         method: pMethod.trim(),
-        estimatedCost: costNum,
+        estimatedCost: Number(pCost) || 0,
         status: pStatus,
         pic: pPic.trim()
       };
 
-      try {
-        setIsPlanSubmitting(true);
-        if (editingPlanId) {
-          await onUpdatePlan(editingPlanId, payload);
-          setEditingPlanId(null);
-        } else {
-          await onAddPlan(payload);
-        }
-        setPArea('');
-        setPlanFormError(null);
-        setShowPlanForm(false);
-        triggerToast('Data rencana reklamasi berhasil disimpan.', 'success');
-      } catch (err) {
-        setPlanFormError(err instanceof Error ? err.message : 'Gagal menyimpan data rencana reklamasi.');
-      } finally {
-        setIsPlanSubmitting(false);
+      if (editingPlanId) {
+        onUpdatePlan(editingPlanId, payload);
+        setEditingPlanId(null);
+      } else {
+        onAddPlan(payload);
       }
+      setPArea('');
+      setShowPlanForm(false);
     } else {
       if (!selectedPlanId) {
-        failPlan("Silakan pilih rencana reklamasi yang akan direalisasikan.");
+        alert("Silakan pilih rencana reklamasi yang akan direalisasikan.");
         return;
       }
-      const rSizeNum = Number(rSize);
-      const rYearNum = Number(rYear);
-      const rCostNum = Number(rCost);
-      if (rSize.trim() === '' || !Number.isFinite(rSizeNum) || rSizeNum < 0) {
-        failPlan("Luas realisasi lapangan wajib diisi dan tidak boleh negatif.");
-        return;
-      }
-      if (rYear.trim() === '' || !Number.isInteger(rYearNum) || rYearNum < 2000 || rYearNum > 2100) {
-        failPlan("Tahun realisasi harus bilangan bulat antara 2000 dan 2100.");
-        return;
-      }
-      if (!rPlants.trim() || rPlants.trim().length < 2) {
-        failPlan("Vegetasi lapangan aktual minimal 2 karakter.");
-        return;
-      }
-      if (!rMethod.trim() || rMethod.trim().length < 2) {
-        failPlan("Metode lapangan aktual minimal 2 karakter.");
-        return;
-      }
-      if (rCost.trim() === '' || !Number.isFinite(rCostNum) || rCostNum < 0) {
-        failPlan("Biaya realisasi aktual wajib diisi dan tidak boleh negatif.");
-        return;
-      }
-      try {
-        setIsPlanSubmitting(true);
-        await onUpdatePlan(selectedPlanId, {
-          realizedSizeHa: rSizeNum,
-          realizedYear: rYearNum,
-          realizedPlantType: rPlants.trim(),
-          realizedMethod: rMethod.trim(),
-          realizedCost: rCostNum,
-          status: 'Completed' // Auto-complete the program upon recording full realization
-        });
-        setSelectedPlanId('');
-        setRSize('');
-        setRYear('');
-        setRPlants('');
-        setRMethod('');
-        setRCost('');
-        setPlanFormError(null);
-        setShowPlanForm(false);
-        triggerToast('Realisasi kerja reklamasi berhasil disimpan.', 'success');
-      } catch (err) {
-        setPlanFormError(err instanceof Error ? err.message : 'Gagal menyimpan realisasi reklamasi.');
-      } finally {
-        setIsPlanSubmitting(false);
-      }
+      onUpdatePlan(selectedPlanId, {
+        realizedSizeHa: rSize !== '' ? Number(rSize) : undefined,
+        realizedYear: rYear !== '' ? Number(rYear) : undefined,
+        realizedPlantType: rPlants || undefined,
+        realizedMethod: rMethod || undefined,
+        realizedCost: rCost !== '' ? Number(rCost) : undefined,
+        status: 'Completed' // Auto-complete the program upon recording full realization
+      });
+      setSelectedPlanId('');
+      setRSize('');
+      setRYear('');
+      setRPlants('');
+      setRMethod('');
+      setRCost('');
+      setShowPlanForm(false);
     }
   };
 
   // Submit Guarantee
   const handleGuaranteeSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!allowEditGuarantee) return onUnauthorizedAction("Simpan Jaminan Reklamasi (Khusus Environment Superintendent ke atas)");
-    if (isSubmittingGuarantee) return;
-    setGuaranteeFormError(null);
-
-    const failGuarantee = (msg: string) => {
-      setGuaranteeFormError(msg);
-      triggerToast(msg, 'error');
-    };
 
     const trimmedNo = gNo.trim();
     if (!trimmedNo) {
-      failGuarantee('Nomor jaminan wajib diisi.');
+      triggerToast('Nomor jaminan wajib diisi.', 'error');
       return;
     }
 
@@ -609,34 +379,29 @@ export default function ReclamationView({
       g.guaranteeNo.trim().toLowerCase() === trimmedNo.toLowerCase()
     );
     if (isDuplicateNo) {
-      failGuarantee('Nomor jaminan sudah terdaftar. Harap gunakan nomor yang berbeda.');
+      triggerToast('Nomor jaminan sudah terdaftar. Harap gunakan nomor yang berbeda.', 'error');
       return;
     }
 
-    if (typeof gValue !== 'number' || !Number.isFinite(gValue) || gValue <= 0) {
-      failGuarantee('Nilai jaminan finansial harus lebih besar dari 0.');
+    if (typeof gValue !== 'number' || isNaN(gValue) || gValue <= 0) {
+      triggerToast('Nilai jaminan finansial harus lebih besar dari 0.', 'error');
       return;
     }
 
     const trimmedInst = gInst.trim();
     if (trimmedInst.length < 2) {
-      failGuarantee('Lembaga keuangan penerbit minimal 2 karakter.');
-      return;
-    }
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(gIssue) || !/^\d{4}-\d{2}-\d{2}$/.test(gDue)) {
-      failGuarantee('Format tanggal penerbitan dan jatuh tempo harus YYYY-MM-DD.');
+      triggerToast('Lembaga keuangan penerbit minimal 2 karakter.', 'error');
       return;
     }
 
     if (gDue <= gIssue) {
-      failGuarantee('Tanggal jatuh tempo harus setelah tanggal penerbitan.');
+      triggerToast('Tanggal jatuh tempo harus setelah tanggal penerbitan.', 'error');
       return;
     }
 
     const yearNum = Number(gPeriodYear);
-    if (!Number.isInteger(yearNum) || yearNum < 2000 || yearNum > 2100) {
-      failGuarantee('Tahun jaminan harus bilangan bulat antara 2000 dan 2100.');
+    if (isNaN(yearNum) || yearNum < 2000 || yearNum > 2100) {
+      triggerToast('Tahun jaminan harus berada di antara tahun 2000 dan 2100.', 'error');
       return;
     }
 
@@ -672,8 +437,8 @@ export default function ReclamationView({
 
       resetGuaranteeForm();
       setShowGuaranteeForm(false);
-    } catch (err) {
-      setGuaranteeFormError(err instanceof Error ? err.message : 'Gagal menyimpan data jaminan reklamasi.');
+    } catch {
+      // Form tetap terbuka dengan isian utuh bila gagal; toast error sudah ditampilkan handleGlobalError
     } finally {
       setIsSubmittingGuarantee(false);
     }
@@ -792,7 +557,7 @@ export default function ReclamationView({
 
     const handleExportNursery = () => {
     // Generate unified ledger
-    const rows: any[] = [];
+    let rows: any[] = [];
     nursery.forEach(item => {
       rows.push({
         'Tanggal': item.dateIn,
@@ -837,8 +602,8 @@ export default function ReclamationView({
 
   return (
     <div id="reclamation-view-wrapper" className="space-y-6 text-text-mid">
-      {/* Ringkasan Jaminan Reklamasi & Tautan ke Modul Terdedikasi (khusus Superintendent+/Auditor) */}
-      {allowViewGuarantees && (() => {
+      {/* Ringkasan Jaminan Reklamasi & Tautan ke Modul Terdedikasi */}
+      {(() => {
         const gMetrics = calculateGuaranteeMetrics(guarantees);
         return (
           <div className="glass-panel border-neon-green/30 bg-neon-green/5 rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -893,33 +658,21 @@ export default function ReclamationView({
           Rencana & Progres Reklamasi
         </button>
         <button
-          id="reclamation-tab-assessments"
-          onClick={() => setActiveTab('assessments')}
+          id="reclamation-tab-guarantees"
+          onClick={() => {
+            if (onOpenGuaranteesModule) {
+              onOpenGuaranteesModule();
+            } else {
+              setActiveTab('guarantees');
+            }
+          }}
           className={`px-5 py-3 text-sm font-semibold border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
-            activeTab === 'assessments' ? 'border-neon-cyan text-neon-cyan font-bold' : 'border-transparent text-text-mid hover:text-text-hi'
+            activeTab === 'guarantees' ? 'border-neon-cyan text-neon-cyan font-bold' : 'border-transparent text-text-mid hover:text-text-hi'
           }`}
         >
-          <ClipboardCheck className="h-4 w-4" />
-          Penilaian Keberhasilan
+          <FileCheck2 className="h-4 w-4" />
+          Jaminan Reklamasi &amp; Pascatambang
         </button>
-        {allowViewGuarantees && (
-          <button
-            id="reclamation-tab-guarantees"
-            onClick={() => {
-              if (onOpenGuaranteesModule) {
-                onOpenGuaranteesModule();
-              } else {
-                setActiveTab('guarantees');
-              }
-            }}
-            className={`px-5 py-3 text-sm font-semibold border-b-2 transition-all flex items-center gap-2 cursor-pointer ${
-              activeTab === 'guarantees' ? 'border-neon-cyan text-neon-cyan font-bold' : 'border-transparent text-text-mid hover:text-text-hi'
-            }`}
-          >
-            <FileCheck2 className="h-4 w-4" />
-            Jaminan Reklamasi &amp; Pascatambang
-          </button>
-        )}
       </div>
 
       {activeTab === 'nursery' && (
@@ -1006,12 +759,7 @@ export default function ReclamationView({
             <div className="flex flex-wrap items-center gap-2">
               <button
                 id="nursery-add-btn"
-                onClick={() => {
-                  if (!canEdit) return onUnauthorizedAction("Tambah Data Nursery/Bibit");
-                  resetNurseryForm();
-                  setShowNurseryForm(true);
-                  setShowNurseryOutForm(false);
-                }}
+                onClick={() => { setShowNurseryForm(true); setShowNurseryOutForm(false); }}
                 className="neon-btn-primary flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs cursor-pointer"
               >
                 <Plus className="h-4 w-4" />
@@ -1019,13 +767,7 @@ export default function ReclamationView({
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  if (!canEdit) return onUnauthorizedAction("Catat Pengeluaran Bibit Nursery");
-                  setEditingNurseryOutId(null);
-                  setInitialNurseryOutData(null);
-                  setShowNurseryOutForm(true);
-                  setShowNurseryForm(false);
-                }}
+                onClick={() => { setShowNurseryOutForm(true); setShowNurseryForm(false); }}
                 className="flex items-center justify-center gap-2 px-4 py-2.5 bg-neon-green/15 hover:bg-neon-green/25 border border-neon-green/35 text-neon-green font-bold rounded-xl text-xs cursor-pointer transition-colors"
               >
                 <ArrowRight className="h-4 w-4" />
@@ -1063,16 +805,18 @@ export default function ReclamationView({
                     plans={plans}
                     initialData={initialNurseryOutData}
                     onClose={() => { setShowNurseryOutForm(false); setEditingNurseryOutId(null); setInitialNurseryOutData(null); }} 
-                    onSubmit={async (payload) => {
+                    onSubmit={(payload) => {
                       if (editingNurseryOutId) {
-                        if (onUpdateNurseryStockOut) await onUpdateNurseryStockOut(editingNurseryOutId, payload);
+                        if (onUpdateNurseryStockOut) onUpdateNurseryStockOut(editingNurseryOutId, payload);
                       } else {
-                        await onAddNurseryStockOut(payload);
+                        onAddNurseryStockOut(payload);
                       }
                       setShowNurseryOutForm(false);
                       setEditingNurseryOutId(null);
                       setInitialNurseryOutData(null);
-                      triggerToast('Data berhasil disimpan.', 'success');
+                      if (typeof window !== 'undefined') {
+                        window.dispatchEvent(new CustomEvent('coal_monitor_toast', { detail: { message: 'Data berhasil disimpan.', type: 'success' } }));
+                      }
                     }}
                   />
                 </div>
@@ -1088,7 +832,7 @@ export default function ReclamationView({
                       <Plus size={18} className="text-neon-cyan" />
                       {editingNurseryId ? 'Edit Data Penerimaan & Inventarisasi Bibit Nursery' : 'Registrasi Bibit Masuk'}
                     </h3>
-                    <button onClick={() => { setShowNurseryForm(false); resetNurseryForm(); }} className="text-text-mid hover:text-text-hi p-1.5 bg-bg-2 rounded-full cursor-pointer">
+                    <button onClick={() => { setShowNurseryForm(false); setEditingNurseryId(null); }} className="text-text-mid hover:text-text-hi p-1.5 bg-bg-2 rounded-full cursor-pointer">
                       <Plus size={18} className="rotate-45" />
                     </button>
                   </div>
@@ -1097,11 +841,6 @@ export default function ReclamationView({
               onSubmit={handleNurserySubmit}
               className="text-left"
             >
-              {nurseryFormError && (
-                <div className="mb-4 p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                  {nurseryFormError}
-                </div>
-              )}
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                 <div>
@@ -1210,7 +949,7 @@ export default function ReclamationView({
                   type="button"
                   onClick={() => {
                     setShowNurseryForm(false);
-                    resetNurseryForm();
+                    setEditingNurseryId(null);
                   }}
                   className="px-4 py-2 text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
                 >
@@ -1219,10 +958,9 @@ export default function ReclamationView({
                 <button
                   id="nursery-form-submit"
                   type="submit"
-                  disabled={isNurserySubmitting}
-                  className="neon-btn-primary px-5 py-2.5 text-xs rounded-xl cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="neon-btn-primary px-5 py-2.5 text-xs rounded-xl cursor-pointer"
                 >
-                  {isNurserySubmitting ? 'Menyimpan...' : editingNurseryId ? 'Update Records' : 'Simpan Records'}
+                  {editingNurseryId ? 'Update Records' : 'Simpan Records'}
                 </button>
               </div>
             </form>
@@ -1268,7 +1006,7 @@ export default function ReclamationView({
                     filteredNursery.map(item => (
                       <tr key={item.id}>
                         <td className="pl-5 font-mono">
-                          <span className="text-text-low text-[10.5px] block">{item.id}</span>
+                          <span className="text-text-low text-[9px] block">{item.id}</span>
                           <span className="font-semibold text-text-mid">{item.dateIn}</span>
                         </td>
                         <td>
@@ -1322,8 +1060,8 @@ export default function ReclamationView({
                                 <span className={`text-[10px] font-mono font-bold tabular-nums ${avail < 20 ? 'text-neon-red' : 'text-text-mid'}`}>
                                   {avail.toFixed(0)}%
                                 </span>
-                                {avail < 20 && <span className="bg-neon-red/15 text-neon-red border border-neon-red/30 text-[10.5px] font-bold px-1.5 py-0.5 rounded-sm whitespace-nowrap">STOK KRITIS</span>}
-                                {item.minimumStock !== undefined && stokTersedia < item.minimumStock && <span className="bg-neon-amber/15 text-neon-amber border border-neon-amber/30 text-[10.5px] font-bold px-1.5 py-0.5 rounded-sm whitespace-nowrap"><AlertCircle className="h-2 w-2 inline mr-0.5" />BELOW MIN</span>}
+                                {avail < 20 && <span className="bg-neon-red/15 text-neon-red border border-neon-red/30 text-[8px] font-bold px-1.5 py-0.5 rounded-sm whitespace-nowrap">STOK KRITIS</span>}
+                                {item.minimumStock !== undefined && stokTersedia < item.minimumStock && <span className="bg-neon-amber/15 text-neon-amber border border-neon-amber/30 text-[8px] font-bold px-1.5 py-0.5 rounded-sm whitespace-nowrap"><AlertCircle className="h-2 w-2 inline mr-0.5" />BELOW MIN</span>}
                               </div>
                             );
                           })()}
@@ -1394,7 +1132,7 @@ export default function ReclamationView({
                 </thead>
                 <tbody>
                   {(() => {
-                    const rows: any[] = [];
+                    let rows: any[] = [];
                     nursery.forEach(item => {
                       rows.push({
                         id: item.id,
@@ -1470,7 +1208,6 @@ export default function ReclamationView({
                           <div className="flex items-center gap-1.5">
                             <button
                               onClick={() => {
-                                if (!canEdit) return onUnauthorizedAction("Ubah Data Nursery/Bibit");
                                 if (r.jenisTransaksi === 'Penerimaan') {
                                   const originalItem = nursery.find(n => n.id === r.id);
                                   if (originalItem) {
@@ -1546,7 +1283,7 @@ export default function ReclamationView({
               <div className="w-full bg-bg-1 border border-border-subtle h-1.5 rounded-full mt-2.5 overflow-hidden">
                 <div className="bg-neon-cyan h-full rounded-full transition-all duration-500" style={{ width: `${Math.min(100, sizeProgressPercent)}%` }}></div>
               </div>
-              <p className="text-[10.5px] text-text-low mt-1.5">Progress Fisik: <span className="text-neon-cyan font-mono tabular-nums font-bold">{sizeProgressPercent.toFixed(1)}%</span></p>
+              <p className="text-[9px] text-text-low mt-1.5">Progress Fisik: <span className="text-neon-cyan font-mono tabular-nums font-bold">{sizeProgressPercent.toFixed(1)}%</span></p>
             </div>
 
             <div className="neon-card p-4.5 rounded-2xl text-left">
@@ -1590,8 +1327,6 @@ export default function ReclamationView({
               <button
                 id="plans-add-btn-rencana"
                 onClick={() => {
-                  if (!canEdit) return onUnauthorizedAction("Buat Rencana Reklamasi");
-                  setPlanFormError(null);
                   setPlanFormTab('rencana');
                   setEditingPlanId(null);
                   setPArea('');
@@ -1613,8 +1348,6 @@ export default function ReclamationView({
               <button
                 id="plans-add-btn-realisasi"
                 onClick={() => {
-                  if (!canEdit) return onUnauthorizedAction("Catat Realisasi Reklamasi");
-                  setPlanFormError(null);
                   setPlanFormTab('realisasi');
                   setEditingPlanId(null);
                   setSelectedPlanId('');
@@ -1871,19 +1604,12 @@ export default function ReclamationView({
                 </div>
               )}
 
-              {planFormError && (
-                <div className="mt-4 p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red font-medium">
-                  {planFormError}
-                </div>
-              )}
-
               <div className="flex items-center justify-end gap-3.5 pt-3.5 border-t border-border-subtle mt-5">
                 <button
                   id="plans-form-cancel"
                   type="button"
                   onClick={() => {
                     setShowPlanForm(false);
-                    setPlanFormError(null);
                     setSelectedPlanId('');
                     setRSize('');
                     setRYear('');
@@ -1899,10 +1625,9 @@ export default function ReclamationView({
                 <button
                   id="plans-form-submit"
                   type="submit"
-                  disabled={isPlanSubmitting}
-                  className="px-5 py-2.5 neon-btn-primary text-xs cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+                  className="px-5 py-2.5 neon-btn-primary text-xs cursor-pointer"
                 >
-                  {isPlanSubmitting ? 'Menyimpan...' : planFormTab === 'rencana' ? (editingPlanId ? 'Update Target Rencana' : 'Daftarkan Target Rencana') : 'Simpan Realisasi Aktual'}
+                  {planFormTab === 'rencana' ? (editingPlanId ? 'Update Target Rencana' : 'Daftarkan Target Rencana') : 'Simpan Realisasi Aktual'}
                 </button>
               </div>
             </form>
@@ -1996,8 +1721,6 @@ export default function ReclamationView({
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    if (!canEdit) return onUnauthorizedAction("Catat Realisasi Lapangan");
-                                    setPlanFormError(null);
                                     setPlanFormTab('realisasi');
                                     handleSelectPlan(item.id);
                                     setShowPlanForm(true);
@@ -2047,10 +1770,10 @@ export default function ReclamationView({
                           </td>
                           <td className="text-right font-bold font-mono tabular-nums align-top py-4 min-w-[140px]" data-numeric="true">
                             <div className="flex flex-col items-end space-y-1.5">
-                              <div className="text-[11px] text-text-mid"><span className="text-[10.5px] uppercase font-mono text-text-low">Rcn:</span> {formatIDR(item.estimatedCost)}</div>
+                              <div className="text-[11px] text-text-mid"><span className="text-[9px] uppercase font-mono text-text-low">Rcn:</span> {formatIDR(item.estimatedCost)}</div>
                               {item.realizedCost !== undefined ? (
                                 <>
-                                  <div className="text-[11px] text-neon-green"><span className="text-[10.5px] uppercase font-mono text-text-low">Real:</span> {formatIDR(item.realizedCost)}</div>
+                                  <div className="text-[11px] text-neon-green"><span className="text-[9px] uppercase font-mono text-text-low">Real:</span> {formatIDR(item.realizedCost)}</div>
                                   {selisihBiaya !== null && (
                                     <div className="pt-1">
                                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
@@ -2070,7 +1793,7 @@ export default function ReclamationView({
                             <div className="flex flex-col items-center gap-1">
                               <StatusBadge status={planBadgeStatus} label={planBadgeLabel} size="xs" />
                               {item.realizedSizeHa !== undefined && item.status !== 'Completed' && (
-                                <span className="text-[10.5px] text-neon-cyan font-semibold font-mono">Lapangan (Terrealisasi)</span>
+                                <span className="text-[9px] text-neon-cyan font-semibold font-mono">✓ Lapangan</span>
                               )}
                             </div>
                           </td>
@@ -2088,7 +1811,7 @@ export default function ReclamationView({
                                       message: `Reset atau hapus data realisasi lapangan untuk area ${item.id}?`
                                     });
                                   }}
-                                  className="text-[10.5px] text-neon-amber hover:underline cursor-pointer border border-neon-amber/25 bg-neon-amber/10 px-1.5 py-0.5 rounded font-bold transition-all"
+                                  className="text-[9px] text-neon-amber hover:underline cursor-pointer border border-neon-amber/25 bg-neon-amber/10 px-1.5 py-0.5 rounded font-bold transition-all"
                                 >
                                   Reset Realisasi
                                 </button>
@@ -2131,7 +1854,7 @@ export default function ReclamationView({
         </div>
       )}
 
-      {allowViewGuarantees && activeTab === 'guarantees' && (
+      {activeTab === 'guarantees' && (
         <div id="reclamation-guarantees-panel" className="space-y-6">
           {/* Danger alert for soon expired items */}
           <div className="bg-neon-red/10 border border-neon-red/30 p-4.5 rounded-2xl flex items-start gap-4 mb-3 text-left">
@@ -2151,7 +1874,6 @@ export default function ReclamationView({
             <button
               id="guarantees-add-btn"
               onClick={() => {
-                if (!allowEditGuarantee) return onUnauthorizedAction("Registrasi Jaminan Reklamasi (Khusus Environment Superintendent ke atas)");
                 if (!showGuaranteeForm) {
                   resetGuaranteeForm();
                   setShowGuaranteeForm(true);
@@ -2177,12 +1899,6 @@ export default function ReclamationView({
               <h3 className="text-sm font-bold uppercase tracking-wider text-neon-cyan mb-4 pb-2 border-b border-border-subtle">
                 {editingGuaranteeId ? 'Edit Data Penempatan Jaminan Finansial Reklamasi' : 'Data Penempatan Jaminan Finansial Reklamasi Tambang'}
               </h3>
-
-              {guaranteeFormError && (
-                <div className="mb-4 p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                  {guaranteeFormError}
-                </div>
-              )}
 
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-4">
                 <div>
@@ -2315,8 +2031,8 @@ export default function ReclamationView({
                     onChange={(e) => setGStatus(e.target.value as any)}
                     className="w-full px-3 py-2 text-xs"
                   >
-                    <option value="Active">Active &amp; Valid</option>
-                    <option value="Renewal Needed">Renewal Needed / Segera Habis</option>
+                    <option value="Active">✅ Active & Valid</option>
+                    <option value="Renewal Needed">⚠️ Renewal Needed / Segera Habis</option>
                     <option value="Claimed">Claimed / Diambil Alih ESDM</option>
                     <option value="Released">Released (Selesai Pascatambang)</option>
                   </select>
@@ -2502,7 +2218,7 @@ export default function ReclamationView({
                             )}
                             <tr className="group">
                               <td className="pl-5 font-mono font-bold text-text-hi">
-                                <span className="text-text-low text-[10.5px] block mb-0.5">{item.id}</span>
+                                <span className="text-text-low text-[9px] block mb-0.5">{item.id}</span>
                                 {item.guaranteeNo}
                               </td>
                               <td className="font-bold text-text-hi font-mono tabular-nums">
@@ -2517,7 +2233,7 @@ export default function ReclamationView({
                               <td>
                                 <div className="flex flex-col items-start gap-1">
                                   {item.guaranteeCategory && (
-                                    <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/25 font-bold">
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/25 font-bold">
                                       {item.guaranteeCategory}
                                     </span>
                                   )}
@@ -2525,7 +2241,7 @@ export default function ReclamationView({
                                     {item.guaranteeType === 'Time Deposit' ? 'Deposito Berjangka (Time Deposit)' : item.guaranteeType}
                                   </span>
                                   {(item.guaranteeType === 'Bank Guarantee' || item.guaranteeType === 'Environmental Bond') && (
-                                    <span className="text-[10.5px] px-1.5 py-0.5 rounded bg-neon-amber/10 text-neon-amber border border-neon-amber/25 font-semibold">
+                                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-neon-amber/10 text-neon-amber border border-neon-amber/25 font-semibold">
                                       Bentuk lama — perlu penyesuaian ke deposito berjangka
                                     </span>
                                   )}
@@ -2548,7 +2264,7 @@ export default function ReclamationView({
                                   {item.dueDate}
                                 </span>
                                 {isExpiredActive && (
-                                  <span className="block text-[10.5px] text-neon-red font-bold mt-0.5">
+                                  <span className="block text-[9px] text-neon-red font-bold mt-0.5">
                                     Kedaluwarsa
                                   </span>
                                 )}
@@ -2563,7 +2279,7 @@ export default function ReclamationView({
                                     title="Edit jaminan"
                                     aria-label="Edit jaminan"
                                     onClick={() => {
-                                      if (!allowEditGuarantee) return onUnauthorizedAction("Ubah Jaminan Reklamasi");
+                                      if (!canEdit) return onUnauthorizedAction("Ubah Jaminan Reklamasi");
                                       startEditGuarantee(item);
                                     }}
                                     className="p-1.5 bg-neon-cyan/10 text-neon-cyan hover:bg-neon-cyan/20 border border-neon-cyan/20 rounded-lg cursor-pointer transition-colors"
@@ -2608,697 +2324,7 @@ export default function ReclamationView({
         </div>
       )}
 
-      {activeTab === 'assessments' && (
-        <div id="reclamation-assessments-panel" className="space-y-6 text-left">
-          <div className="glass-panel rounded-2xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <h4 className="text-sm font-bold text-text-hi font-heading flex items-center gap-2">
-                <ClipboardCheck className="w-4 h-4 text-neon-cyan" />
-                Penilaian Keberhasilan Reklamasi (Persentase Tumbuh, Kerapatan, &amp; Skor Kriteria)
-              </h4>
-              <p className="text-xs text-text-mid mt-0.5">
-                Dasar kriteria: <span className="text-text-hi font-medium">{effectiveCriteriaMaster.regulationBasis}</span>
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              {allowMasterEdit && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCritBasis(effectiveCriteriaMaster.regulationBasis || 'Isi sesuai lampiran Kepmen ESDM yang berlaku setelah verifikasi');
-                    setCritItems(effectiveCriteriaMaster.criteria ? effectiveCriteriaMaster.criteria.map((c) => ({ ...c })) : []);
-                    setShowCriteriaEditor(!showCriteriaEditor);
-                  }}
-                  className="px-3.5 py-2 bg-bg-1 border border-border-neon hover:border-neon-cyan/40 text-text-hi text-xs font-semibold rounded-xl flex items-center gap-1.5 cursor-pointer"
-                >
-                  <Settings2 className="w-4 h-4 text-neon-cyan" />
-                  {showCriteriaEditor ? 'Tutup Master Kriteria' : 'Kelola Master Kriteria'}
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => {
-                  if (!canEdit) return onUnauthorizedAction('Catat Penilaian Keberhasilan Reklamasi');
-                  resetAssessmentForm();
-                  setShowAssessmentForm(!showAssessmentForm);
-                }}
-                className="px-4 py-2 neon-btn-primary text-xs rounded-xl flex items-center gap-1.5 cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                {showAssessmentForm ? 'Tutup Form Penilaian' : 'Tambah Penilaian Blok'}
-              </button>
-            </div>
-          </div>
-
-          {effectiveCriteriaMaster.criteria.length === 0 && (
-            <div className="bg-neon-amber/10 border border-neon-amber/30 p-4 rounded-2xl flex items-start gap-3">
-              <AlertCircle className="w-5 h-5 text-neon-amber shrink-0 mt-0.5" />
-              <div>
-                <h5 className="text-xs font-bold uppercase tracking-wider text-neon-amber">
-                  Master Kriteria Reklamasi Belum Diisi / Perlu Verifikasi
-                </h5>
-                <p className="text-xs text-text-mid mt-0.5">
-                  Isi sesuai lampiran Kepmen ESDM yang berlaku setelah verifikasi. Penilaian lapangan tetap dapat dicatat (persentase tumbuh &amp; kerapatan tanaman/Ha dihitung otomatis), sedangkan skor akhir berstatus <strong className="text-text-hi">BELUM DIEVALUASI</strong> hingga bobot kriteria terverifikasi terisi.
-                </p>
-              </div>
-            </div>
-          )}
-
-          {/* Master Kriteria Editor (Superintendent+) */}
-          {showCriteriaEditor && allowMasterEdit && (
-            <div className="glass-panel rounded-2xl p-5 space-y-4 border border-neon-cyan/30">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-3">
-                <h5 className="text-xs font-bold uppercase tracking-wider text-neon-cyan">
-                  Master Kriteria Evaluasi Keberhasilan Reklamasi (app_meta/reclamation_criteria)
-                </h5>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setCritItems((prev) => [
-                      ...prev,
-                      {
-                        id: `crit-${Date.now()}-${prev.length + 1}`,
-                        category: '',
-                        indicator: '',
-                        weightPct: null,
-                        measurementMethod: '',
-                        legalBasis: '',
-                        verificationStatus: 'Perlu verifikasi',
-                      },
-                    ])
-                  }
-                  className="px-3 py-1.5 bg-neon-cyan/15 text-neon-cyan border border-neon-cyan/30 rounded-lg text-xs font-bold cursor-pointer"
-                >
-                  + Tambah Baris Kriteria
-                </button>
-              </div>
-
-              <div>
-                <label className="block text-[11px] text-text-mid font-bold mb-1 uppercase">Dasar Regulasi / Lampiran Kepmen ESDM *</label>
-                <input
-                  type="text"
-                  value={critBasis}
-                  onChange={(e) => setCritBasis(e.target.value)}
-                  className="w-full px-3 py-2 text-xs"
-                />
-              </div>
-
-              <div className="space-y-2">
-                {critItems.length === 0 ? (
-                  <p className="text-xs text-text-low italic">Belum ada kriteria. Klik &quot;+ Tambah Baris Kriteria&quot; untuk menambahkan kriteria penataan lahan, revegetasi, dan penyelesaian akhir sesuai lampiran Kepmen ESDM.</p>
-                ) : (
-                  critItems.map((crit, idx) => (
-                    <div key={crit.id} className="grid grid-cols-1 md:grid-cols-12 gap-2 p-3 rounded-xl bg-bg-2/70 border border-border-subtle items-end">
-                      <div className="md:col-span-3">
-                        <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Kategori</label>
-                        <input
-                          type="text"
-                          placeholder="Misal: Penataan Lahan / Revegetasi"
-                          value={crit.category}
-                          onChange={(e) => {
-                            const next = [...critItems];
-                            next[idx] = { ...crit, category: e.target.value };
-                            setCritItems(next);
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                      <div className="md:col-span-4">
-                        <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Indikator Keberhasilan</label>
-                        <input
-                          type="text"
-                          placeholder="Misal: Persentase tumbuh tanaman"
-                          value={crit.indicator}
-                          onChange={(e) => {
-                            const next = [...critItems];
-                            next[idx] = { ...crit, indicator: e.target.value };
-                            setCritItems(next);
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                      <div className="md:col-span-2">
-                        <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Bobot (%)</label>
-                        <input
-                          type="number"
-                          step="0.1"
-                          min={0}
-                          max={100}
-                          placeholder="Kosong = null"
-                          value={crit.weightPct === null || crit.weightPct === undefined ? '' : crit.weightPct}
-                          onChange={(e) => {
-                            const next = [...critItems];
-                            next[idx] = {
-                              ...crit,
-                              weightPct: e.target.value.trim() === '' ? null : Number(e.target.value),
-                            };
-                            setCritItems(next);
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono"
-                        />
-                      </div>
-                      <div className="md:col-span-2">
-                        <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Status</label>
-                        <select
-                          value={crit.verificationStatus}
-                          onChange={(e) => {
-                            const next = [...critItems];
-                            next[idx] = { ...crit, verificationStatus: e.target.value as any };
-                            setCritItems(next);
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs"
-                        >
-                          <option value="Perlu verifikasi">Perlu verifikasi</option>
-                          <option value="Terverifikasi">Terverifikasi</option>
-                        </select>
-                      </div>
-                      <div className="md:col-span-1 flex justify-end">
-                        <button
-                          type="button"
-                          onClick={() => setCritItems((prev) => prev.filter((_, i) => i !== idx))}
-                          className="p-1.5 text-neon-red hover:bg-neon-red/10 rounded-lg cursor-pointer"
-                          title="Hapus kriteria"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                      <div className="md:col-span-6">
-                        <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Cara Ukur / Metode Evaluasi</label>
-                        <input
-                          type="text"
-                          placeholder="Misal: Plot sampling acak 5% luas blok, ukur tinggi & persen tumbuh"
-                          value={crit.measurementMethod || ''}
-                          onChange={(e) => {
-                            const next = [...critItems];
-                            next[idx] = { ...crit, measurementMethod: e.target.value };
-                            setCritItems(next);
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                      <div className="md:col-span-6">
-                        <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Dasar Hukum / Lampiran Kriteria</label>
-                        <input
-                          type="text"
-                          placeholder="Misal: Kepmen ESDM 1827K/2018 Lampiran VI"
-                          value={crit.legalBasis || ''}
-                          onChange={(e) => {
-                            const next = [...critItems];
-                            next[idx] = { ...crit, legalBasis: e.target.value };
-                            setCritItems(next);
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs"
-                        />
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle">
-                <div className="text-xs text-text-mid font-mono">
-                  Total bobot terisi:{' '}
-                  <strong className="text-neon-cyan">
-                    {critItems.reduce((s, c) => s + (typeof c.weightPct === 'number' ? c.weightPct : 0), 0)}%
-                  </strong>
-                  {' '}(harus 100% jika seluruh bobot sudah diverifikasi)
-                </div>
-                <div className="flex gap-2">
-                  <button
-                    type="button"
-                    onClick={() => { setShowCriteriaEditor(false); setCriteriaFormError(null); }}
-                    className="px-3.5 py-1.5 text-xs text-text-mid hover:text-text-hi cursor-pointer"
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="button"
-                    disabled={isSavingCriteria}
-                    onClick={async () => {
-                      if (!allowMasterEdit) return onUnauthorizedAction("Simpan Master Kriteria Reklamasi");
-                      setCriteriaFormError(null);
-                      if (!critBasis.trim() || critBasis.trim().length < 3) {
-                        const msg = 'Dasar regulasi minimal 3 karakter.';
-                        setCriteriaFormError(msg);
-                        triggerToast(msg, 'error');
-                        return;
-                      }
-                      const invalidRow = critItems.find((c) => !c.category.trim() || !c.indicator.trim());
-                      if (invalidRow) {
-                        const msg = 'Kategori dan indikator pada setiap baris kriteria wajib diisi.';
-                        setCriteriaFormError(msg);
-                        triggerToast(msg, 'error');
-                        return;
-                      }
-                      const invalidWeight = critItems.find((c) => c.weightPct !== null && c.weightPct !== undefined && (!Number.isFinite(c.weightPct) || c.weightPct < 0 || c.weightPct > 100));
-                      if (invalidWeight) {
-                        const msg = 'Bobot setiap kriteria harus berada di antara 0 dan 100%.';
-                        setCriteriaFormError(msg);
-                        triggerToast(msg, 'error');
-                        return;
-                      }
-                      try {
-                        setIsSavingCriteria(true);
-                        await reclamationCriteriaService.save({
-                          regulationBasis: critBasis.trim(),
-                          criteria: critItems.map((c) => ({
-                            ...c,
-                            category: c.category.trim(),
-                            indicator: c.indicator.trim(),
-                            measurementMethod: c.measurementMethod?.trim() || undefined,
-                            legalBasis: c.legalBasis?.trim() || undefined,
-                          })),
-                        });
-                        triggerToast('Master kriteria reklamasi disimpan.', 'success');
-                        setShowCriteriaEditor(false);
-                        setCriteriaFormError(null);
-                      } catch (err) {
-                        setCriteriaFormError(err instanceof Error ? err.message : 'Gagal menyimpan master kriteria reklamasi.');
-                        handleGlobalError(err, 'Simpan Master Kriteria Reklamasi');
-                      } finally {
-                        setIsSavingCriteria(false);
-                      }
-                    }}
-                    className="px-4 py-1.5 neon-btn-primary text-xs rounded-xl cursor-pointer"
-                  >
-                    {isSavingCriteria ? 'Menyimpan...' : 'Simpan Master Kriteria'}
-                  </button>
-                </div>
-              </div>
-              {criteriaFormError && (
-                <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                  {criteriaFormError}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Form Penilaian Keberhasilan Blok */}
-          {showAssessmentForm && (
-            <form
-              onSubmit={async (e) => {
-                e.preventDefault();
-                if (!canEdit) return onUnauthorizedAction('Simpan Penilaian Reklamasi');
-                if (isSavingAssessment) return;
-                setAssessmentFormError(null);
-                const failAssess = (msg: string) => {
-                  setAssessmentFormError(msg);
-                  triggerToast(msg, 'error');
-                };
-                const areaNum = Number(aAreaHa);
-                const plantedNum = Number(aPlantedCount);
-                const aliveNum = Number(aAliveCount);
-                if (!aBlockName.trim() || aBlockName.trim().length < 2) {
-                  failAssess('Nama blok reklamasi wajib diisi minimal 2 karakter.');
-                  return;
-                }
-                if (!/^\d{4}-\d{2}-\d{2}$/.test(aDate)) {
-                  failAssess('Format tanggal penilaian harus YYYY-MM-DD.');
-                  return;
-                }
-                if (!aAssessor.trim() || aAssessor.trim().length < 2) {
-                  failAssess('Nama penilai / surveyor wajib diisi minimal 2 karakter.');
-                  return;
-                }
-                if (aAreaHa.trim() === '' || !Number.isFinite(areaNum) || areaNum <= 0) {
-                  failAssess('Luas blok (Ha) harus lebih dari 0.');
-                  return;
-                }
-                if (aPlantedCount.trim() === '' || !Number.isInteger(plantedNum) || plantedNum < 0 || aAliveCount.trim() === '' || !Number.isInteger(aliveNum) || aliveNum < 0) {
-                  failAssess('Jumlah tanaman ditanam dan hidup harus bilangan bulat non-negatif.');
-                  return;
-                }
-                const calc = calculateReclamationMetrics({
-                  areaHa: areaNum,
-                  plantedCount: Math.round(plantedNum),
-                  aliveCount: Math.round(aliveNum),
-                  criteriaScores: aCriteriaScores,
-                });
-                const trimmedEvidenceUrl = aEvidenceUrl.trim();
-                if (trimmedEvidenceUrl && !/^https?:\/\//i.test(trimmedEvidenceUrl)) {
-                  failAssess('URL lampiran bukti harus diawali http:// atau https://.');
-                  return;
-                }
-                const payload: Omit<ReclamationAssessment, 'id'> = {
-                  planId: aPlanId.trim() || null,
-                  blockName: aBlockName.trim(),
-                  assessmentDate: aDate,
-                  assessor: aAssessor.trim(),
-                  areaHa: areaNum,
-                  plantedCount: Math.round(plantedNum),
-                  aliveCount: Math.round(aliveNum),
-                  survivalPct: calc.survivalPct,
-                  densityPerHa: calc.densityPerHa,
-                  criteriaScores: aCriteriaScores,
-                  totalWeightedScore: calc.totalWeightedScore,
-                  evaluationStatus: calc.evaluationStatus,
-                  status: aStatus,
-                  evidenceUrl: trimmedEvidenceUrl || null,
-                  notes: aNotes.trim() || null,
-                };
-                try {
-                  setIsSavingAssessment(true);
-                  if (editingAssessmentId) {
-                    await reclamationAssessmentService.update(editingAssessmentId, payload);
-                    triggerToast('Penilaian blok reklamasi diperbarui.', 'success');
-                  } else {
-                    await reclamationAssessmentService.add(payload);
-                    triggerToast('Penilaian blok reklamasi dicatat.', 'success');
-                  }
-                  resetAssessmentForm();
-                  setShowAssessmentForm(false);
-                } catch (err) {
-                  setAssessmentFormError(err instanceof Error ? err.message : 'Gagal menyimpan penilaian reklamasi.');
-                  handleGlobalError(err, 'Simpan Penilaian Reklamasi');
-                } finally {
-                  setIsSavingAssessment(false);
-                }
-              }}
-              className="glass-panel rounded-2xl p-5 space-y-4"
-            >
-              <h5 className="text-xs font-bold uppercase tracking-wider text-neon-cyan border-b border-border-subtle pb-2">
-                {editingAssessmentId ? 'Edit Penilaian Keberhasilan Reklamasi' : 'Catat Penilaian Keberhasilan Reklamasi Baru'}
-              </h5>
-              {assessmentFormError && (
-                <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                  {assessmentFormError}
-                </div>
-              )}
-              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Tautkan Rencana (Opsional)</label>
-                  <select
-                    value={aPlanId}
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      setAPlanId(val);
-                      const plan = plans.find((p) => p.id === val);
-                      if (plan) {
-                        setABlockName(plan.areaName);
-                        setAAreaHa(String(plan.realizedSizeHa ?? plan.sizeHa));
-                      }
-                    }}
-                    className="w-full px-3 py-2 text-xs"
-                  >
-                    <option value="">-- Input Manual / Tanpa Rencana --</option>
-                    {plans.map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.areaName} ({p.targetYear})
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Nama Blok Reklamasi *</label>
-                  <input type="text" required value={aBlockName} onChange={(e) => setABlockName(e.target.value)} placeholder="Blok Disposal Timur..." className="w-full px-3 py-2 text-xs" />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Tanggal Penilaian *</label>
-                  <input type="date" required value={aDate} onChange={(e) => setADate(e.target.value)} className="w-full px-3 py-2 text-xs font-mono" />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Penilai / Surveyor *</label>
-                  <input type="text" required value={aAssessor} onChange={(e) => setAAssessor(e.target.value)} placeholder="Nama petugas penilai..." className="w-full px-3 py-2 text-xs" />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Luas Blok Dinilai (Ha) *</label>
-                  <input type="number" step="0.01" min={0.01} required value={aAreaHa} onChange={(e) => setAAreaHa(e.target.value)} className="w-full px-3 py-2 text-xs font-mono" />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Jumlah Bibit Ditanam *</label>
-                  <input type="number" min={0} required value={aPlantedCount} onChange={(e) => setAPlantedCount(e.target.value)} className="w-full px-3 py-2 text-xs font-mono" />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Jumlah Tanaman Hidup *</label>
-                  <input type="number" min={0} required value={aAliveCount} onChange={(e) => setAAliveCount(e.target.value)} className="w-full px-3 py-2 text-xs font-mono" />
-                </div>
-                <div className="p-2.5 rounded-xl bg-bg-2/70 border border-border-neon flex flex-col justify-center">
-                  <span className="text-[10px] text-text-low font-bold uppercase">Pratinjau Otomatis</span>
-                  <div className="text-xs font-mono mt-0.5">
-                    Tumbuh: <strong className="text-neon-green">{liveAssessmentMetrics.survivalPct !== null ? `${liveAssessmentMetrics.survivalPct}%` : 'Belum dihitung'}</strong> · Kerapatan: <strong className="text-neon-cyan">{liveAssessmentMetrics.densityPerHa !== null ? `${liveAssessmentMetrics.densityPerHa}/Ha` : '-'}</strong>
-                  </div>
-                </div>
-              </div>
-
-              {aCriteriaScores.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-border-subtle">
-                  <div className="text-[11px] font-bold uppercase tracking-wider text-text-hi">
-                    Penilaian per Kriteria Master
-                  </div>
-                  {aCriteriaScores.map((cs, idx) => (
-                    <div key={cs.criterionId} className="grid grid-cols-1 md:grid-cols-12 gap-2 items-center p-2.5 rounded-xl bg-bg-2/50 border border-border-subtle">
-                      <div className="md:col-span-6 text-xs font-medium text-text-hi">{cs.label}</div>
-                      <div className="md:col-span-3 text-xs font-mono text-text-mid">
-                        Bobot Master: <strong>{cs.weightPct !== null ? `${cs.weightPct}%` : 'null (Perlu verifikasi)'}</strong>
-                      </div>
-                      <div className="md:col-span-3">
-                        <input
-                          type="number"
-                          step="0.1"
-                          min={0}
-                          max={100}
-                          placeholder="Skor capaian (0–100)"
-                          value={cs.scorePct === null || cs.scorePct === undefined ? '' : cs.scorePct}
-                          onChange={(e) => {
-                            const next = [...aCriteriaScores];
-                            next[idx] = {
-                              ...cs,
-                              scorePct: e.target.value.trim() === '' ? null : Number(e.target.value),
-                            };
-                            setACriteriaScores(next);
-                          }}
-                          className="w-full px-2.5 py-1.5 text-xs font-mono"
-                        />
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Status Dokumen Penilaian</label>
-                  <select
-                    value={aStatus}
-                    onChange={(e) => setAStatus(e.target.value as 'Draft' | 'Final')}
-                    className="w-full px-3 py-2 text-xs"
-                  >
-                    <option value="Draft">Draft</option>
-                    <option value="Final">Final</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Lampiran Bukti (URL)</label>
-                  <input
-                    type="url"
-                    value={aEvidenceUrl}
-                    onChange={(e) => setAEvidenceUrl(e.target.value)}
-                    placeholder="https://... (BA survei / foto udara)"
-                    className="w-full px-3 py-2 text-xs font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold mb-1 uppercase">Catatan Lapangan</label>
-                  <input type="text" value={aNotes} onChange={(e) => setANotes(e.target.value)} placeholder="Catatan kondisi erosi, LCC, sulaman..." className="w-full px-3 py-2 text-xs" />
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-border-subtle">
-                <div className="text-xs">
-                  Status Evaluasi:{' '}
-                  <strong className={liveAssessmentMetrics.evaluationStatus === 'DINILAI' ? 'text-neon-green' : 'text-neon-amber'}>
-                    {liveAssessmentMetrics.evaluationStatus}
-                  </strong>
-                  {liveAssessmentMetrics.totalWeightedScore !== null && (
-                    <span className="ml-2 font-mono text-neon-cyan font-bold">
-                      (Skor Tertimbang: {liveAssessmentMetrics.totalWeightedScore}%)
-                    </span>
-                  )}
-                  {liveAssessmentMetrics.reason && (
-                    <span className="ml-2 text-text-low">— {liveAssessmentMetrics.reason}</span>
-                  )}
-                </div>
-                <div className="flex gap-2">
-                  <button type="button" onClick={() => { setShowAssessmentForm(false); resetAssessmentForm(); }} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
-                    Batal
-                  </button>
-                  <button type="submit" disabled={isSavingAssessment} className="px-5 py-2 neon-btn-primary text-xs rounded-xl cursor-pointer">
-                    {isSavingAssessment ? 'Menyimpan...' : editingAssessmentId ? 'Update Penilaian' : 'Simpan Penilaian'}
-                  </button>
-                </div>
-              </div>
-            </form>
-          )}
-
-          {/* Tabel Penilaian Keberhasilan */}
-          <div className="glass-panel rounded-2xl overflow-hidden">
-            <div className="overflow-x-auto">
-              <table className="neon-table">
-                <thead>
-                  <tr>
-                    <th className="pl-5">Tanggal &amp; Blok</th>
-                    <th>Penilai</th>
-                    <th className="text-center">Luas (Ha)</th>
-                    <th className="text-center">Ditanam / Hidup</th>
-                    <th className="text-center">% Tumbuh</th>
-                    <th className="text-center">Kerapatan / Ha</th>
-                    <th className="text-center">Skor Tertimbang</th>
-                    <th className="text-center">Status</th>
-                    <th className="text-center pr-5">Aksi</th>
-                  </tr>
-                </thead>
-                <tbody className="text-xs">
-                  {reclamationAssessments.length === 0 ? (
-                    <tr>
-                      <td colSpan={9} className="p-4">
-                        <EmptyState
-                          icon={ClipboardCheck}
-                          title="Belum ada catatan penilaian keberhasilan reklamasi"
-                          description="Catat hasil survei lapangan (luas blok, jumlah bibit ditanam, tanaman hidup, dan skor kriteria)."
-                        />
-                      </td>
-                    </tr>
-                  ) : (
-                    reclamationAssessments.map((item) => (
-                      <tr key={item.id}>
-                        <td className="pl-5">
-                          <div className="font-bold text-text-hi">{item.blockName}</div>
-                          <div className="text-[10px] font-mono text-text-low">{item.assessmentDate}</div>
-                        </td>
-                        <td className="text-text-hi">{item.assessor}</td>
-                        <td className="text-center font-mono tabular-nums">{item.areaHa.toFixed(2)} Ha</td>
-                        <td className="text-center font-mono tabular-nums">
-                          {item.plantedCount.toLocaleString('id-ID')} / <strong className="text-neon-green">{item.aliveCount.toLocaleString('id-ID')}</strong>
-                        </td>
-                        <td className="text-center font-mono font-bold text-neon-green tabular-nums">
-                          {item.survivalPct !== null ? `${item.survivalPct.toFixed(1)}%` : 'Belum dihitung'}
-                        </td>
-                        <td className="text-center font-mono font-bold text-neon-cyan tabular-nums">
-                          {item.densityPerHa !== null ? `${item.densityPerHa.toLocaleString('id-ID')}/Ha` : '-'}
-                        </td>
-                        <td className="text-center font-mono font-bold tabular-nums">
-                          {item.totalWeightedScore !== null ? (
-                            <span className="text-neon-green">{item.totalWeightedScore.toFixed(1)}%</span>
-                          ) : (
-                            <span className="text-text-low italic">BELUM DIEVALUASI</span>
-                          )}
-                        </td>
-                        <td className="text-center">
-                          <div className="flex flex-col items-center gap-1">
-                            <StatusBadge
-                              status={item.evaluationStatus === 'DINILAI' ? 'Memenuhi' : 'Perlu Verifikasi'}
-                              label={item.evaluationStatus}
-                            />
-                            <span
-                              className={`text-[10px] font-bold px-2 py-0.5 rounded border ${
-                                item.status === 'Final'
-                                  ? 'bg-neon-cyan/10 text-neon-cyan border-neon-cyan/30'
-                                  : 'bg-bg-2 text-text-low border-border-subtle'
-                              }`}
-                            >
-                              {item.status || 'Draft'}
-                            </span>
-                            {item.evidenceUrl && /^https?:\/\//i.test(item.evidenceUrl) && (
-                              <a
-                                href={item.evidenceUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[10px] text-neon-cyan hover:underline font-mono"
-                              >
-                                Bukti ↗
-                              </a>
-                            )}
-                          </div>
-                        </td>
-                        <td className="text-center pr-5">
-                          <div className="flex items-center justify-center gap-1">
-                            {canEdit && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  if (!canEdit) return onUnauthorizedAction('Ubah Penilaian Reklamasi');
-                                  setAssessmentFormError(null);
-                                  setEditingAssessmentId(item.id);
-                                  setAPlanId(item.planId || '');
-                                  setABlockName(item.blockName);
-                                  setADate(item.assessmentDate);
-                                  setAAssessor(item.assessor);
-                                  setAAreaHa(String(item.areaHa));
-                                  setAPlantedCount(String(item.plantedCount));
-                                  setAAliveCount(String(item.aliveCount));
-                                  setACriteriaScores(
-                                    item.criteriaScores.length > 0
-                                      ? item.criteriaScores
-                                      : buildInitialScoresFromMaster()
-                                  );
-                                  setAStatus(item.status || 'Draft');
-                                  setAEvidenceUrl(item.evidenceUrl || '');
-                                  setANotes(item.notes || '');
-                                  setShowAssessmentForm(true);
-                                }}
-                                className="p-1.5 text-neon-cyan hover:bg-neon-cyan/10 rounded-lg cursor-pointer"
-                                title="Edit Penilaian"
-                              >
-                                <Pencil className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                            {canDelete && (
-                              <button
-                                type="button"
-                                onClick={() => setDeleteAssessmentTarget(item)}
-                                className="p-1.5 text-neon-red hover:bg-neon-red/10 rounded-lg cursor-pointer"
-                                title="Hapus Penilaian"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))
-                  )}
-                </tbody>
-              </table>
-            </div>
-          </div>
-
-          {deleteAssessmentTarget && (
-            <ModalPortal>
-              <div className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-50">
-                <div className="glass-panel rounded-2xl p-6 max-w-sm w-full space-y-4">
-                  <h4 className="text-sm font-bold text-text-hi">Hapus Penilaian {deleteAssessmentTarget.blockName}?</h4>
-                  <p className="text-xs text-text-mid">Data penilaian tanggal {deleteAssessmentTarget.assessmentDate} akan dihapus.</p>
-                  <div className="flex justify-end gap-2">
-                    <button type="button" disabled={isSavingAssessment} onClick={() => setDeleteAssessmentTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">Batal</button>
-                    <button
-                      type="button"
-                      disabled={isSavingAssessment}
-                      onClick={async () => {
-                        if (isSavingAssessment) return;
-                        try {
-                          setIsSavingAssessment(true);
-                          await reclamationAssessmentService.delete(deleteAssessmentTarget.id);
-                          setDeleteAssessmentTarget(null);
-                          triggerToast('Penilaian reklamasi dihapus.', 'success');
-                        } catch (err) {
-                          handleGlobalError(err, 'Hapus Penilaian Reklamasi');
-                          setDeleteAssessmentTarget(null);
-                        } finally {
-                          setIsSavingAssessment(false);
-                        }
-                      }}
-                      className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer disabled:opacity-50"
-                    >
-                      {isSavingAssessment ? 'Menghapus...' : 'Ya, Hapus'}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            </ModalPortal>
-          )}
-        </div>
-      )}
-
+      
       {nurseryHistoryId && (
         <ModalPortal>
           <div className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in">

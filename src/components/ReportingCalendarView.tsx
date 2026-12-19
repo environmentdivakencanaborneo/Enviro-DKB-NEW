@@ -13,7 +13,6 @@ import { reportingCalendarService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { daysUntilLocal, todayLocalISO } from '../utils/dateUtils';
 import { triggerToast } from '../utils/errorHandler';
-import { isValidCalendarDate } from '../utils/validation';
 import {
   CalendarClock,
   Plus,
@@ -56,7 +55,6 @@ export default function ReportingCalendarView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ReportingCalendarData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
 
   const [reportType, setReportType] = useState<ReportingCategory>('RKL-RPL Semester');
   const [periodLabel, setPeriodLabel] = useState('Semester I 2026');
@@ -81,7 +79,6 @@ export default function ReportingCalendarView({
     setReceiptNumber('');
     setReceiptUrl('');
     setNotes('');
-    setFormError(null);
   };
 
   const openCreate = () => {
@@ -103,13 +100,11 @@ export default function ReportingCalendarView({
     setReceiptNumber(item.receiptNumber || '');
     setReceiptUrl(item.receiptUrl || '');
     setNotes(item.notes || '');
-    setFormError(null);
     setShowModal(true);
   };
 
   const handleMarkSubmitted = async (item: ReportingCalendarData) => {
     if (!canEdit) return onUnauthorizedAction('Tandai Pelaporan Terkirim');
-    if (isSaving) return;
     try {
       setIsSaving(true);
       await reportingCalendarService.update(item.id, {
@@ -127,27 +122,6 @@ export default function ReportingCalendarView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Jadwal Pelaporan Wajib');
-    if (isSaving) return;
-    setFormError(null);
-
-    if (periodLabel.trim().length < 2 || targetAgency.trim().length < 2 || pic.trim().length < 2) {
-      setFormError('Periode pelaporan, instansi tujuan, dan PIC masing-masing minimal 2 karakter.');
-      return;
-    }
-    if (!isValidCalendarDate(dueDate)) {
-      setFormError('Tanggal tenggat wajib tidak valid.');
-      return;
-    }
-    if (submittedDate.trim() && !isValidCalendarDate(submittedDate.trim())) {
-      setFormError('Tanggal dikirim tidak valid.');
-      return;
-    }
-    const cleanReceiptUrl = receiptUrl.trim();
-    if (cleanReceiptUrl && !/^https?:\/\//i.test(cleanReceiptUrl)) {
-      setFormError('URL bukti tanda terima harus diawali http:// atau https://.');
-      return;
-    }
-
     try {
       setIsSaving(true);
       const payload: Omit<ReportingCalendarData, 'id'> = {
@@ -157,9 +131,9 @@ export default function ReportingCalendarView({
         targetAgency: targetAgency.trim(),
         pic: pic.trim(),
         status,
-        submittedDate: submittedDate.trim() || undefined,
+        submittedDate: submittedDate || undefined,
         receiptNumber: receiptNumber.trim() || undefined,
-        receiptUrl: cleanReceiptUrl || undefined,
+        receiptUrl: receiptUrl.trim() || undefined,
         notes: notes.trim() || undefined,
       };
       if (editingId) {
@@ -172,9 +146,7 @@ export default function ReportingCalendarView({
       setShowModal(false);
       resetForm();
     } catch (err: any) {
-      const msg = err?.message || 'Gagal menyimpan jadwal pelaporan.';
-      setFormError(msg);
-      triggerToast(msg, 'error');
+      triggerToast(err?.message || 'Gagal menyimpan jadwal pelaporan.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -183,7 +155,6 @@ export default function ReportingCalendarView({
   const handleDelete = async () => {
     if (!deleteTarget) return;
     if (!canDelete) return onUnauthorizedAction('Hapus Jadwal Pelaporan Wajib');
-    if (isSaving) return;
     try {
       setIsSaving(true);
       await reportingCalendarService.delete(deleteTarget.id);
@@ -460,11 +431,6 @@ export default function ReportingCalendarView({
                 </button>
               </div>
               <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
-                {formError && (
-                  <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                    {formError}
-                  </div>
-                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[11px] font-bold text-text-mid uppercase mb-1">Jenis Laporan *</label>
@@ -535,8 +501,8 @@ export default function ReportingCalendarView({
                 Jadwal <strong className="text-text-hi">{deleteTarget.reportType} ({deleteTarget.periodLabel})</strong> akan dihapus permanen.
               </p>
               <div className="flex justify-end gap-2">
-                <button type="button" disabled={isSaving} onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl cursor-pointer transition-colors disabled:opacity-50">Batal</button>
-                <button type="button" disabled={isSaving} onClick={handleDelete} className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer disabled:opacity-50">
+                <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl cursor-pointer transition-colors">Batal</button>
+                <button type="button" disabled={isSaving} onClick={handleDelete} className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer">
                   {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
                 </button>
               </div>

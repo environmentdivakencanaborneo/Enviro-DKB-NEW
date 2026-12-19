@@ -3,9 +3,7 @@ import ModalPortal from './ModalPortal';
 import { IncidentData } from '../types';
 import { incidentService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
-import { todayLocalISO, normalizeSampleTimeHHmm } from '../utils/dateUtils';
-import { isValidCalendarDate } from '../utils/validation';
-import { triggerToast } from '../utils/errorHandler';
+import { todayLocalISO } from '../utils/dateUtils';
 import { 
   Flame, Search, Download, 
   Trash2, Edit, AlertTriangle, X,
@@ -38,9 +36,6 @@ export default function IncidentView({
   
   const [formOpen, setFormOpen] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [formError, setFormError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const [formData, setFormData] = useState<Partial<IncidentData>>({
     date: todayLocalISO(),
@@ -77,88 +72,27 @@ export default function IncidentView({
 
   const handleSave = async () => {
     if (!canEdit) return onUnauthorizedAction("Simpan Data Insiden");
-    if (isSubmitting) return;
-    setFormError(null);
-
-    const date = (formData.date || '').trim();
-    const time = normalizeSampleTimeHHmm(formData.time, '');
-    const location = (formData.location || '').trim();
-    const reporter = (formData.reporter || '').trim();
-    const chronology = (formData.chronology || '').trim();
-    const firstAction = (formData.firstAction || '').trim();
-    const environmentalLoss = (formData.environmentalLoss || '').trim();
-    const documentationUrl = (formData.documentationUrl || '').trim();
-
-    if (!isValidCalendarDate(date)) {
-      const msg = 'Tanggal insiden tidak valid (gunakan tanggal kalender YYYY-MM-DD).';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (!time) {
-      const msg = 'Jam kejadian wajib diisi dengan format HH:mm (contoh 12:00).';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (!location || !reporter || !chronology || !firstAction || !environmentalLoss) {
-      const msg = 'Lokasi, nama pelapor, kronologi, tindakan pertama, dan dampak lingkungan wajib diisi lengkap.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-    if (documentationUrl && !/^https?:\/\//i.test(documentationUrl)) {
-      const msg = 'Tautan dokumentasi harus diawali http:// atau https://.';
-      setFormError(msg);
-      triggerToast(msg, 'warning');
-      return;
-    }
-
-    const { id: _id, createdAt: _ca, createdBy: _cb, updatedAt: _ua, updatedBy: _ub, ...rest } = formData as any;
-    const sanitizedPayload = {
-      ...rest,
-      date,
-      time,
-      location,
-      reporter,
-      chronology,
-      firstAction,
-      environmentalLoss,
-      ...(documentationUrl ? { documentationUrl } : { documentationUrl: '' }),
-    };
-
+    
     try {
-      setIsSubmitting(true);
       if (editingId) {
-        await incidentService.update(editingId, sanitizedPayload);
-        triggerToast('Laporan insiden berhasil diperbarui.', 'success');
+        await incidentService.update(editingId, formData);
       } else {
-        await incidentService.add(sanitizedPayload);
-        triggerToast('Laporan insiden baru berhasil disimpan.', 'success');
+        await incidentService.add(formData as any);
       }
       setFormOpen(false);
       setEditingId(null);
-      setFormError(null);
     } catch (error: any) {
-      const msg = 'Gagal menyimpan data: ' + (error?.message || 'Error');
-      setFormError(msg);
-      triggerToast(msg, 'error');
-    } finally {
-      setIsSubmitting(false);
+      alert("Gagal menyimpan data: " + error.message);
     }
   };
 
   const handleDelete = async (id: string) => {
     if (!allowedDelete) return onUnauthorizedAction("Hapus Laporan Insiden");
-    if (isDeleting) return;
     try {
-      setIsDeleting(true);
       await incidentService.delete(id);
       setDeleteConfirm(null);
     } catch (e: any) {
-      triggerToast('Gagal menghapus: ' + (e?.message || 'Error'), 'error');
-    } finally {
-      setIsDeleting(false);
+      alert("Gagal menghapus: " + e.message);
     }
   };
 
@@ -199,7 +133,6 @@ export default function IncidentView({
               onClick={() => {
                 if (!canEdit) return onUnauthorizedAction("Lapor Insiden Baru");
                 setEditingId(null);
-                setFormError(null);
                 setFormData({
                   date: todayLocalISO(),
                   time: '12:00',
@@ -355,7 +288,6 @@ export default function IncidentView({
                       onClick={() => {
                         if (!canEdit) return onUnauthorizedAction("Edit Insiden");
                         setEditingId(item.id);
-                        setFormError(null);
                         setFormData(item);
                         setFormOpen(true);
                       }}
@@ -463,21 +395,15 @@ export default function IncidentView({
                     </div>
                   </div>
 
-                  {formError && (
-                    <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/40 text-xs text-neon-red font-medium">
-                      {formError}
-                    </div>
-                  )}
-
                 </div>
                 <div className="p-4 bg-bg-2/60 border-t border-border-neon flex justify-end gap-2.5 shrink-0">
                   <button onClick={() => setFormOpen(false)} className="px-5 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-1 hover:bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer">Batal</button>
                   <button 
                     onClick={handleSave}
-                    disabled={isSubmitting}
+                    disabled={!formData.location || !formData.chronology || !formData.environmentalLoss}
                     className="px-5 py-2.5 text-xs neon-btn-primary disabled:opacity-40 rounded-xl transition-all cursor-pointer"
                   >
-                    {isSubmitting ? 'Menyimpan...' : 'Simpan Laporan'}
+                    Simpan Laporan
                   </button>
                 </div>
               </div>
@@ -496,8 +422,8 @@ export default function IncidentView({
                 </h3>
                 <p className="text-xs text-text-mid mt-4 leading-relaxed">{deleteConfirm.message}</p>
                 <div className="flex gap-2.5 justify-end mt-6">
-                  <button type="button" disabled={isDeleting} onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-1 hover:bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer disabled:opacity-50">Batal</button>
-                  <button type="button" disabled={isDeleting} onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs font-bold bg-neon-red/15 hover:bg-neon-red/25 text-neon-red border border-neon-red/45 rounded-xl transition-all cursor-pointer disabled:opacity-50">{isDeleting ? 'Menghapus...' : 'Hapus Permanen'}</button>
+                  <button onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-1 hover:bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer">Batal</button>
+                  <button onClick={() => handleDelete(deleteConfirm.id)} className="px-4 py-2.5 text-xs font-bold bg-neon-red/15 hover:bg-neon-red/25 text-neon-red border border-neon-red/45 rounded-xl transition-all cursor-pointer">Hapus Permanen</button>
                 </div>
               </div>
             </div>

@@ -61,7 +61,6 @@ import { NEON_CHART, NEON_TOOLTIP_CONTENT_STYLE } from '../utils/chartTheme';
 import {
   DEFAULT_INTERNAL_THRESHOLDS_VALUE,
   formatStandardLimitDisplay,
-  getLiveEvaluation,
   parseStrictNumber,
   resolveEffectiveStandardsMap,
 } from '../utils/waterQualityEval';
@@ -292,14 +291,6 @@ export default function DashboardView({
     return resolveEffectiveStandardsMap(stdList, 'air_limbah', { sampleDate: todayLocalISO() });
   }, [standards]);
 
-  const activeSwStandards = useMemo(() => {
-    const stdList = standards !== undefined ? standards : (INITIAL_STANDARDS_SEED as EnvironmentalStandard[]);
-    return resolveEffectiveStandardsMap(stdList, 'air_permukaan', {
-      sampleDate: todayLocalISO(),
-      kelasAir: 'II',
-    });
-  }, [standards]);
-
   const phStd = activeWwStandards.ph;
   const tssStd = activeWwStandards.tss;
   const isStdVerified = (s?: EnvironmentalStandard) =>
@@ -369,16 +360,6 @@ export default function DashboardView({
     evaluatedSurfaceWaterTests > 0
       ? Math.round((passedSurfaceWaterTests / evaluatedSurfaceWaterTests) * 100)
       : null;
-
-  const staleWwCount = useMemo(() => {
-    if (!standards || standards.length === 0) return 0;
-    return wastewater.filter((item) => getLiveEvaluation('air_limbah', item, standards, internalThresholds).isStale).length;
-  }, [wastewater, standards, internalThresholds]);
-
-  const staleSwCount = useMemo(() => {
-    if (!standards || standards.length === 0) return 0;
-    return surfaceWater.filter((item) => getLiveEvaluation('air_permukaan', item, standards, internalThresholds).isStale).length;
-  }, [surfaceWater, standards, internalThresholds]);
 
   // Solid waste stats
   const totalSolidWasteRecycled = solidWaste.reduce((sum, x) => sum + x.recycledKg + x.compostedKg, 0);
@@ -758,14 +739,6 @@ export default function DashboardView({
               </span>
             )}
           </div>
-          {staleWwCount > 0 && (
-            <div
-              className="mt-1.5 text-[10px] font-semibold text-neon-amber font-mono tabular-nums"
-              title="Baku mutu berubah setelah sampel dicatat — evaluasi ulang batch tersedia di Master Baku Mutu"
-            >
-              {staleWwCount} sampel perlu evaluasi ulang
-            </div>
-          )}
         </motion.div>
 
         {/* Card 2: Nursery Stocks */}
@@ -929,14 +902,6 @@ export default function DashboardView({
                 : 'PP 22/2021 Kelas II'}
             </span>
           </div>
-          {staleSwCount > 0 && (
-            <div
-              className="mt-1.5 text-[10px] font-semibold text-neon-amber font-mono tabular-nums"
-              title="Baku mutu berubah setelah sampel dicatat — evaluasi ulang batch tersedia di Master Baku Mutu"
-            >
-              {staleSwCount} sampel perlu evaluasi ulang
-            </div>
-          )}
         </motion.div>
 
         {/* Card 6: Solid Waste Recycling */}
@@ -1520,70 +1485,22 @@ export default function DashboardView({
               >
                 <div className="flex items-start justify-between gap-3">
                   <h5 className="text-xs font-bold text-text-hi leading-tight">{reg.title}</h5>
-                  <span className="text-[10.5px] bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 px-2 py-0.5 rounded-full font-mono font-semibold whitespace-nowrap">
+                  <span className="text-[9px] bg-neon-cyan/10 text-neon-cyan border border-neon-cyan/30 px-2 py-0.5 rounded-full font-mono font-semibold whitespace-nowrap">
                     {reg.category}
                   </span>
                 </div>
                 <p className="text-[11px] text-text-mid mt-1.5 leading-relaxed">{reg.description}</p>
-                {reg.id === 'PP-22-2021' || reg.id === 'KepmenLH-113-2003' ? (
-                  (() => {
-                    const stdMap = reg.id === 'PP-22-2021' ? activeSwStandards : activeWwStandards;
-                    const stdItems = Object.values(stdMap);
-                    if (stdItems.length === 0) {
-                      return (
-                        <div className="mt-2.5 flex flex-wrap gap-1.5">
-                          <span className="text-[10.5px] bg-bg-0 text-text-mid font-mono font-semibold border border-border-subtle px-2 py-0.5 rounded-md">
-                            Belum ada standar aktif di Master Baku Mutu
-                          </span>
-                        </div>
-                      );
-                    }
-                    return (
-                      <div className="mt-2.5 flex flex-wrap gap-1.5">
-                        {stdItems.map((std) => {
-                          const verStatus = std.verificationStatus || 'Perlu verifikasi';
-                          const isUnverified =
-                            verStatus === 'Perlu verifikasi' ||
-                            std.effectiveStatus === 'MENUNGGU VERIFIKASI';
-                          return (
-                            <span
-                              key={std.id}
-                              className={`text-[10.5px] bg-bg-0 text-text-hi font-mono font-semibold border px-2 py-0.5 rounded-md tabular-nums inline-flex items-center gap-1.5 ${
-                                isUnverified ? 'border-neon-amber/50' : 'border-border-neon'
-                              }`}
-                            >
-                              <span>
-                                {std.parameterLabel}: {formatStandardLimitDisplay(std)}
-                              </span>
-                              <span
-                                className={`text-[10.5px] px-1 py-[1px] rounded ${
-                                  isUnverified
-                                    ? 'bg-neon-amber/15 text-neon-amber'
-                                    : 'bg-neon-green/15 text-neon-green'
-                                }`}
-                              >
-                                {verStatus}
-                              </span>
-                            </span>
-                          );
-                        })}
-                      </div>
-                    );
-                  })()
-                ) : (
-                  reg.parameters &&
-                  reg.parameters.length > 0 && (
-                    <div className="mt-2.5 flex flex-wrap gap-1.5">
-                      {reg.parameters.map((param, pi) => (
-                        <span
-                          key={pi}
-                          className="text-[10.5px] bg-bg-0 text-text-hi font-mono font-semibold border border-border-neon px-2 py-0.5 rounded-md tabular-nums"
-                        >
-                          {param.name}: {param.limit}
-                        </span>
-                      ))}
-                    </div>
-                  )
+                {reg.parameters && reg.parameters.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap gap-1.5">
+                    {reg.parameters.map((param, pi) => (
+                      <span
+                        key={pi}
+                        className="text-[9.5px] bg-bg-0 text-text-hi font-mono font-semibold border border-border-neon px-2 py-0.5 rounded-md tabular-nums"
+                      >
+                        {param.name}: {param.limit}
+                      </span>
+                    ))}
+                  </div>
                 )}
               </div>
             ))}

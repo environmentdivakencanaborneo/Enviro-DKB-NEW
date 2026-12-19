@@ -21,7 +21,6 @@ import { wqLocationService } from '../../services/wqLocationService';
 import { evidenceService } from '../../services/evidenceService';
 import { signatureService } from '../../services/signatureService';
 import { waterQualityService } from '../../services/dbService';
-import { auth } from '../../utils/firebaseAuth';
 import { exportMonthlyWastewaterRecapToXLSX } from '../../services/exportService';
 import { 
   selectDailyRecord, 
@@ -33,8 +32,7 @@ import {
   todayLocalISO, 
   getDayNameIndonesian 
 } from '../../utils/dateUtils';
-import { atLeast } from '../../utils/roles';
-import { effectiveRole } from '../../services/permissionService';
+import { normalizeRole, atLeast } from '../../utils/roles';
 import { computeSnapshotHash } from '../../utils/hash';
 import DailyEvidenceDocument from './DailyEvidenceDocument';
 import MonthlyEvidenceDocument from './MonthlyEvidenceDocument';
@@ -48,14 +46,19 @@ import {
   AlertTriangle, 
   CheckCircle2, 
   X, 
+  Clock, 
   Calendar, 
   MapPin, 
   ShieldAlert, 
+  Layers, 
   Send,
   Ban,
+  Download,
+  CheckCheck,
   ShieldCheck,
   FileSpreadsheet,
-  AlertCircle
+  AlertCircle,
+  Sparkles
 } from 'lucide-react';
 import { parseStrictNumber } from '../../utils/waterQualityEval';
 import StatusBadge from '../StatusBadge';
@@ -121,19 +124,19 @@ export default function EvidenceHub({
   const [preloadedPhotos, setPreloadedPhotos] = useState<Record<string, WastewaterPhoto | null>>({});
   const [isBatchPrintingActive, setIsBatchPrintingActive] = useState(false);
 
-  // Roles & permissions (wajib pakai effectiveRole agar status non-aktif/belum disetujui turun ke Viewer)
-  const userRole = effectiveRole(user);
+  // Roles & permissions
+  const userRole = normalizeRole(user?.role);
   const canPublish = atLeast(userRole, 'Operator');
   const canReview = atLeast(userRole, 'Foreman');
   const canRevise = atLeast(userRole, 'Environment Superintendent');
   const canApprove = atLeast(userRole, 'Environment Manager');
-  const canCancel = atLeast(userRole, 'Environment Manager');
+  const canCancel = userRole === 'Admin';
 
   // Load locations
   useEffect(() => {
     const unsub = wqLocationService.subscribe((locs) => {
       setLocations(locs);
-      if (locs.length > 0 && (!selectedLocationCode || !locs.some((l) => l.code === selectedLocationCode))) {
+      if (locs.length > 0 && !selectedLocationCode) {
         setSelectedLocationCode(locs[0].code);
       }
     });
@@ -257,7 +260,7 @@ export default function EvidenceHub({
       standards,
       thresholds: internalThresholds,
     });
-  }, [wastewater, selectedMonth, selectedLocationCode, yearNum, monthNum, standards, internalThresholds]);
+  }, [wastewater, selectedLocationCode, yearNum, monthNum, standards, internalThresholds]);
 
   // Monthly published report from Firestore
   const monthlyReport = useMemo(() => {
@@ -416,34 +419,24 @@ export default function EvidenceHub({
 
   // Submit Signature Flow (Daily & Monthly)
   const handleSubmitSignature = async (signatureDataUrl: string) => {
-    setErrorMessage(null);
-    const activeUid = auth.currentUser?.uid || user?.uid || '';
-    const activeEmail = auth.currentUser?.email || user?.email || '';
-    if (!activeUid || !activeEmail) {
-      setErrorMessage('Sesi akun tidak lengkap atau belum terautentikasi. Silakan muat ulang halaman dan login kembali.');
-      return;
-    }
-
     setIsSubmitting(true);
+    setErrorMessage(null);
 
-    const userName = user?.fullName || user?.name || activeEmail.split('@')[0] || 'Petugas Lingkungan';
-    const userRoleStr = userRole;
+    const userName = user?.fullName || user?.name || user?.email?.split('@')[0] || 'Petugas Lingkungan';
+    const userRoleStr = user?.role || 'Operator';
+    const userEmail = user?.email || 'operator@divakencana.com';
     const timestampStr = `${todayLocalISO()} ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} WITA`;
 
     const sigObj: EvidenceSignature = {
-      uid: activeUid,
+      uid: user?.uid || 'anon',
       signatureDataUrl,
       name: userName,
       position: userRoleStr,
-      email: activeEmail,
+      email: userEmail,
       signedAt: timestampStr,
     };
 
     try {
-      if (signatureDataUrl && signatureDataUrl !== savedUserSig) {
-        await signatureService.saveUserSignature(activeUid, signatureDataUrl);
-        setSavedUserSig(signatureDataUrl);
-      }
       // 1. Daily signatures
       if (signingType === 'prepare') {
         if (!activeDayItem) return;
@@ -887,6 +880,8 @@ export default function EvidenceHub({
                 <tbody>
                   {calendarDays.map((item) => {
                     const hasData = Boolean(item.record);
+                    const isPassed = item.overall === 'MEMENUHI';
+                    const isFailed = item.overall === 'TIDAK MEMENUHI';
 
                     return (
                       <tr
@@ -1223,8 +1218,7 @@ export default function EvidenceHub({
                 <button
                   type="button"
                   onClick={() => {
-                    const currentEmail = (auth.currentUser?.email || user?.email || '').trim().toLowerCase();
-                    if ((monthlyReport.signatures.prepared?.email || '').trim().toLowerCase() === currentEmail) {
+                    if (monthlyReport.signatures.prepared?.email === user?.email) {
                       setErrorMessage('Pemeriksa tidak boleh orang yang sama dengan penyiap dokumen.');
                       return;
                     }
@@ -1242,10 +1236,9 @@ export default function EvidenceHub({
                 <button
                   type="button"
                   onClick={() => {
-                    const currentEmail = (auth.currentUser?.email || user?.email || '').trim().toLowerCase();
                     if (
-                      (monthlyReport.signatures.prepared?.email || '').trim().toLowerCase() === currentEmail ||
-                      (monthlyReport.signatures.reviewed?.email || '').trim().toLowerCase() === currentEmail
+                      monthlyReport.signatures.prepared?.email === user?.email ||
+                      monthlyReport.signatures.reviewed?.email === user?.email
                     ) {
                       setErrorMessage('Penyetuju dokumen tidak boleh orang yang sama dengan penyiap atau pemeriksa dokumen.');
                       return;
@@ -1383,8 +1376,7 @@ export default function EvidenceHub({
                   <button
                     type="button"
                     onClick={() => {
-                      const currentEmail = (auth.currentUser?.email || user?.email || '').trim().toLowerCase();
-                      if ((activeDayItem.report?.signatures.prepared?.email || '').trim().toLowerCase() === currentEmail) {
+                      if (activeDayItem.report?.signatures.prepared?.email === user?.email) {
                         setErrorMessage('Pemeriksa tidak boleh orang yang sama dengan penyiap dokumen.');
                         return;
                       }
@@ -1434,19 +1426,6 @@ export default function EvidenceHub({
                 </button>
               </div>
             </div>
-
-            {/* Error message inside daily preview modal */}
-            {errorMessage && (
-              <div className="bg-neon-red/15 border-b border-neon-red/35 px-6 py-2.5 text-xs text-neon-red font-medium flex items-center justify-between gap-2 no-print">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" />
-                  <span>{errorMessage}</span>
-                </div>
-                <button type="button" onClick={() => setErrorMessage(null)} className="text-neon-red/80 hover:text-neon-red cursor-pointer">
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
 
             {/* Warning: Photo not attached */}
             {!activeDayItem.record?.hasPhoto && (!activeDayItem.report || activeDayItem.report.status === 'Draft') && (
@@ -1684,13 +1663,6 @@ export default function EvidenceHub({
               </button>
             </div>
 
-            {errorMessage && (
-              <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
-
             {/* If TIDAK MEMENUHI and preparing daily, require Follow-up Action */}
             {signingType === 'prepare' && activeEvalResult?.overall === 'TIDAK MEMENUHI' && (
               <div className="space-y-1.5 p-3 bg-neon-red/10 rounded-xl border border-neon-red/35">
@@ -1782,6 +1754,9 @@ export default function EvidenceHub({
                     setErrorMessage('Alasan penerbitan revisi wajib diisi.');
                     return;
                   }
+                  if (user?.uid) {
+                    signatureService.saveUserSignature(user.uid, sigDataUrl).catch(() => {});
+                  }
                   handleSubmitSignature(sigDataUrl);
                 }}
                 onCancel={() => setIsSigningOpen(false)}
@@ -1808,13 +1783,6 @@ export default function EvidenceHub({
             <p className="text-xs text-text-mid leading-relaxed">
               Dokumen yang dibatalkan tidak akan dihapus dari audit trail, melainkan diberi watermark permanen &ldquo;DIBATALKAN&rdquo; sesuai standar kepatuhan ISO 14001.
             </p>
-
-            {errorMessage && (
-              <div className="p-2.5 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
 
             <div className="space-y-1">
               <label className="block text-xs font-bold text-text-hi">
@@ -1867,13 +1835,6 @@ export default function EvidenceHub({
             <p className="text-xs text-text-mid leading-relaxed">
               Dokumen rekap bulanan yang dibatalkan akan ditandai dengan watermark &ldquo;DIBATALKAN&rdquo; pada audit trail ISO 14001 dan status verifikasi publik.
             </p>
-
-            {errorMessage && (
-              <div className="p-2.5 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" />
-                <span>{errorMessage}</span>
-              </div>
-            )}
 
             <div className="space-y-1">
               <label className="block text-xs font-bold text-text-hi">

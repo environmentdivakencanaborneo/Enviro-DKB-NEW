@@ -9,24 +9,14 @@ import {
   GhgActivityCategory,
   GhgActivityData,
   GhgEmissionFactorData,
-  GhgGwpSetEntry,
-  GhgGwpSetId,
-  GhgGwpSetsMaster,
 } from '../types';
-import {
-  DEFAULT_GWP_SETS,
-  ghgActivityService,
-  ghgFactorService,
-  gwpSetsService,
-} from '../services/dbService';
+import { ghgActivityService, ghgFactorService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
-import { isValidCalendarDate } from '../utils/validation';
 import { triggerToast } from '../utils/errorHandler';
 import {
   filterCompatibleGhgFactors,
   calculateGhgActivityEmission,
-  summarizeGhgByGas,
   summarizeGhgByScope,
 } from '../utils/ghgCalc';
 import StatusBadge from './StatusBadge';
@@ -58,14 +48,9 @@ import {
 interface GhgInventoryViewProps {
   factors: GhgEmissionFactorData[];
   activities: GhgActivityData[];
-  gwpSets?: GhgGwpSetsMaster;
   isLoading: boolean;
   canEdit: boolean;
-  canManageFactors?: boolean;
   canDelete: boolean;
-  hasMoreOlder?: boolean;
-  isLoadingOlder?: boolean;
-  onLoadOlder?: () => void;
   onUnauthorizedAction: (action: string) => void;
 }
 
@@ -96,26 +81,16 @@ const CATEGORY_DEFAULT_UNITS: Record<GhgActivityCategory, string> = {
 export default function GhgInventoryView({
   factors,
   activities,
-  gwpSets,
   isLoading,
   canEdit,
-  canManageFactors,
   canDelete,
-  hasMoreOlder = false,
-  isLoadingOlder = false,
-  onLoadOlder,
   onUnauthorizedAction,
 }: GhgInventoryViewProps) {
-  const allowManageFactors = canManageFactors ?? false;
-  const effectiveGwpSets = gwpSets ?? DEFAULT_GWP_SETS;
   const currentYear = new Date().getFullYear();
   const [subTab, setSubTab] = useState<'activities' | 'factors'>('activities');
   const [searchQuery, setSearchQuery] = useState('');
   const [yearFilter, setYearFilter] = useState<number>(currentYear);
   const [isSaving, setIsSaving] = useState(false);
-  const [actFormError, setActFormError] = useState<string | null>(null);
-  const [factorFormError, setFactorFormError] = useState<string | null>(null);
-  const [gwpFormError, setGwpFormError] = useState<string | null>(null);
 
   const [showActModal, setShowActModal] = useState(false);
   const [editingActId, setEditingActId] = useState<string | null>(null);
@@ -145,16 +120,6 @@ export default function GhgInventoryView({
   const [fGwpRef, setFGwpRef] = useState('AR5/AR6 IPCC');
   const [fVerificationStatus, setFVerificationStatus] = useState<'Terverifikasi' | 'PERLU VERIFIKASI'>('PERLU VERIFIKASI');
   const [fNotes, setFNotes] = useState('');
-  const [fCo2PerUnit, setFCo2PerUnit] = useState<string>('');
-  const [fCh4PerUnit, setFCh4PerUnit] = useState<string>('');
-  const [fN2oPerUnit, setFN2oPerUnit] = useState<string>('');
-  const [fGwpSet, setFGwpSet] = useState<GhgGwpSetId | ''>('');
-  const [fFactorSource, setFFactorSource] = useState('');
-
-  // Master GWP Editor State
-  const [showGwpPanel, setShowGwpPanel] = useState(false);
-  const [gwpDraftSets, setGwpDraftSets] = useState<GhgGwpSetEntry[]>(effectiveGwpSets.sets);
-  const [isSavingGwp, setIsSavingGwp] = useState(false);
 
   const actReportingYear = useMemo(
     () => Number(actDate.slice(0, 4)) || currentYear,
@@ -179,9 +144,8 @@ export default function GhgInventoryView({
         activityCategory: actCategory,
         reportingYear: actReportingYear,
         factor: selectedFactor,
-        gwpSets: effectiveGwpSets,
       }),
-    [quantity, unit, actCategory, actReportingYear, selectedFactor, effectiveGwpSets]
+    [quantity, unit, actCategory, actReportingYear, selectedFactor]
   );
 
   const availableYears = useMemo(() => {
@@ -216,7 +180,6 @@ export default function GhgInventoryView({
   const annualRecap = useMemo(() => {
     const yearActs = activities.filter((a) => a.reportingYear === yearFilter);
     const scopeSummary = summarizeGhgByScope(yearActs, factors);
-    const gasSummary = summarizeGhgByGas(yearActs);
 
     const byCategoryMap = new Map<string, { category: string; emissionsTco2e: number; count: number }>();
     const byMonthMap = new Map<string, number>();
@@ -252,7 +215,6 @@ export default function GhgInventoryView({
     return {
       totalTco2e: scopeSummary.totalTco2e,
       scopeSummary,
-      gasSummary,
       totalEntries: yearActs.length,
       byCategory: Array.from(byCategoryMap.values()),
       monthlySeries,
@@ -273,7 +235,6 @@ export default function GhgInventoryView({
     setOfficer('');
     setActNotes('');
     setActCorrectionReason('');
-    setActFormError(null);
   };
 
   const openCreateAct = () => {
@@ -284,7 +245,6 @@ export default function GhgInventoryView({
 
   const openEditAct = (item: GhgActivityData) => {
     if (!canEdit) return onUnauthorizedAction('Edit Aktivitas Emisi GRK');
-    setActFormError(null);
     setEditingActId(item.id);
     setActDate(item.date);
     setActCategory(item.activityCategory);
@@ -301,36 +261,8 @@ export default function GhgInventoryView({
   const handleActSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Aktivitas Emisi GRK');
-    if (isSaving) return;
-    setActFormError(null);
-    const failAct = (msg: string) => {
-      setActFormError(msg);
-      triggerToast(msg, 'error');
-    };
-
-    if (!isValidCalendarDate(actDate)) {
-      failAct('Tanggal aktivitas GRK tidak valid.');
-      return;
-    }
-    if (sourceLocation.trim().length < 2) {
-      failAct('Lokasi / sumber emisi wajib diisi minimal 2 karakter.');
-      return;
-    }
-    const qtyNum = Number(quantity);
-    if (!Number.isFinite(qtyNum) || qtyNum <= 0) {
-      failAct('Kuantitas aktivitas harus berupa angka > 0.');
-      return;
-    }
-    if (!unit.trim()) {
-      failAct('Satuan aktivitas wajib diisi.');
-      return;
-    }
-    if (officer.trim().length < 2) {
-      failAct('Nama petugas pencatat wajib diisi minimal 2 karakter.');
-      return;
-    }
     if (editingActId && actCorrectionReason.trim().length > 0 && actCorrectionReason.trim().length < 5) {
-      failAct('Alasan koreksi historis minimal 5 karakter.');
+      triggerToast('Alasan koreksi historis minimal 5 karakter.', 'warning');
       return;
     }
     try {
@@ -339,12 +271,11 @@ export default function GhgInventoryView({
       const monthPeriod = actDate.slice(0, 7);
       const matchedFactor = factors.find((f) => f.id === factorId) || null;
       const calc = calculateGhgActivityEmission({
-        quantity: qtyNum,
-        unit: unit.trim() || (matchedFactor ? matchedFactor.unit : ''),
+        quantity: Number(quantity),
+        unit: matchedFactor ? matchedFactor.unit : unit.trim(),
         activityCategory: actCategory,
         reportingYear,
         factor: matchedFactor,
-        gwpSets: effectiveGwpSets,
       });
 
       const payload: Omit<GhgActivityData, 'id'> = {
@@ -353,8 +284,8 @@ export default function GhgInventoryView({
         monthPeriod,
         activityCategory: actCategory,
         sourceLocation: sourceLocation.trim(),
-        quantity: qtyNum,
-        unit: unit.trim() || (matchedFactor ? matchedFactor.unit : ''),
+        quantity: Number(quantity),
+        unit: matchedFactor ? matchedFactor.unit : unit.trim(),
         factorId: calc.factorId,
         factorNameSnapshot: calc.factorNameSnapshot,
         factorValueSnapshot: calc.factorValueSnapshot,
@@ -364,13 +295,6 @@ export default function GhgInventoryView({
         unitSnapshot: calc.unitSnapshot,
         effectiveYearSnapshot: calc.effectiveYearSnapshot ?? null,
         gwpSnapshot: calc.gwpSnapshot,
-        gwpSetSnapshot: calc.gwpSetSnapshot ?? null,
-        co2Kg: calc.co2Kg ?? null,
-        ch4Kg: calc.ch4Kg ?? null,
-        n2oKg: calc.n2oKg ?? null,
-        co2eFromCo2T: calc.co2eFromCo2T ?? null,
-        co2eFromCh4T: calc.co2eFromCh4T ?? null,
-        co2eFromN2oT: calc.co2eFromN2oT ?? null,
         verificationStatusSnapshot: calc.verificationStatusSnapshot,
         calculationStatus: calc.calculationStatus,
         calculationNote: calc.calculationNote,
@@ -395,16 +319,14 @@ export default function GhgInventoryView({
       setShowActModal(false);
       resetActForm();
     } catch (err: any) {
-      const msg = err?.message || 'Gagal menyimpan aktivitas GRK.';
-      setActFormError(msg);
-      triggerToast(msg, 'error');
+      triggerToast(err?.message || 'Gagal menyimpan aktivitas GRK.', 'error');
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleDeleteAct = async () => {
-    if (!deleteActTarget || isSaving) return;
+    if (!deleteActTarget) return;
     if (!canDelete) return onUnauthorizedAction('Hapus Aktivitas GRK');
     try {
       setIsSaving(true);
@@ -430,23 +352,16 @@ export default function GhgInventoryView({
     setFGwpRef('AR5/AR6 IPCC');
     setFVerificationStatus('PERLU VERIFIKASI');
     setFNotes('');
-    setFCo2PerUnit('');
-    setFCh4PerUnit('');
-    setFN2oPerUnit('');
-    setFGwpSet('');
-    setFFactorSource('');
-    setFactorFormError(null);
   };
 
   const openCreateFactor = () => {
-    if (!allowManageFactors) return onUnauthorizedAction('Tambah Master Faktor Emisi GRK (Khusus Environment Superintendent ke atas)');
+    if (!canEdit) return onUnauthorizedAction('Tambah Master Faktor Emisi GRK');
     resetFactorForm();
     setShowFactorModal(true);
   };
 
   const openEditFactor = (f: GhgEmissionFactorData) => {
-    if (!allowManageFactors) return onUnauthorizedAction('Edit Master Faktor Emisi GRK (Khusus Environment Superintendent ke atas)');
-    setFactorFormError(null);
+    if (!canEdit) return onUnauthorizedAction('Edit Master Faktor Emisi GRK');
     setEditingFactorId(f.id);
     setFCategory(f.activityCategory);
     setFName(f.factorName);
@@ -458,77 +373,22 @@ export default function GhgInventoryView({
     setFGwpRef(f.gwpReference || 'AR5/AR6 IPCC');
     setFVerificationStatus(f.verificationStatus || 'PERLU VERIFIKASI');
     setFNotes(f.notes || '');
-    setFCo2PerUnit(f.co2KgPerUnit !== undefined && f.co2KgPerUnit !== null ? String(f.co2KgPerUnit) : '');
-    setFCh4PerUnit(f.ch4KgPerUnit !== undefined && f.ch4KgPerUnit !== null ? String(f.ch4KgPerUnit) : '');
-    setFN2oPerUnit(f.n2oKgPerUnit !== undefined && f.n2oKgPerUnit !== null ? String(f.n2oKgPerUnit) : '');
-    setFGwpSet(f.gwpSet || '');
-    setFFactorSource(f.factorSource || '');
     setShowFactorModal(true);
   };
 
   const handleFactorSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!allowManageFactors) return onUnauthorizedAction('Simpan Master Faktor Emisi GRK (Khusus Environment Superintendent ke atas)');
-    if (isSaving) return;
-    setFactorFormError(null);
-    const failFactor = (msg: string) => {
-      setFactorFormError(msg);
-      triggerToast(msg, 'error');
-    };
-
-    if (fName.trim().length < 2) {
-      failFactor('Nama faktor emisi minimal 2 karakter.');
-      return;
-    }
-    if (!fUnit.trim()) {
-      failFactor('Satuan aktivitas wajib diisi.');
-      return;
-    }
-    const factorNum = Number(fValue);
-    if (!Number.isFinite(factorNum) || factorNum < 0) {
-      failFactor('Nilai faktor emisi harus berupa angka >= 0.');
-      return;
-    }
-    const effYear = Number(fEffectiveYear);
-    if (!Number.isInteger(effYear) || effYear < 2000 || effYear > 2100) {
-      failFactor('Tahun berlaku harus bilangan bulat antara 2000 hingga 2100.');
-      return;
-    }
-    if (fReference.trim().length < 3) {
-      failFactor('Sumber referensi resmi wajib diisi minimal 3 karakter.');
-      return;
-    }
-    const co2Val = fCo2PerUnit.trim() === '' ? null : Number(fCo2PerUnit);
-    const ch4Val = fCh4PerUnit.trim() === '' ? null : Number(fCh4PerUnit);
-    const n2oVal = fN2oPerUnit.trim() === '' ? null : Number(fN2oPerUnit);
-    if (co2Val !== null && (!Number.isFinite(co2Val) || co2Val < 0)) {
-      failFactor('Nilai komposisi CO2 harus berupa angka >= 0 atau dikosongkan.');
-      return;
-    }
-    if (ch4Val !== null && (!Number.isFinite(ch4Val) || ch4Val < 0)) {
-      failFactor('Nilai komposisi CH4 harus berupa angka >= 0 atau dikosongkan.');
-      return;
-    }
-    if (n2oVal !== null && (!Number.isFinite(n2oVal) || n2oVal < 0)) {
-      failFactor('Nilai komposisi N2O harus berupa angka >= 0 atau dikosongkan.');
-      return;
-    }
-
+    if (!canEdit) return onUnauthorizedAction('Simpan Master Faktor Emisi GRK');
     try {
       setIsSaving(true);
       const payload: Omit<GhgEmissionFactorData, 'id'> = {
         activityCategory: fCategory,
         factorName: fName.trim(),
         unit: fUnit.trim(),
-        factorKgCo2ePerUnit: factorNum,
-        co2KgPerUnit: co2Val,
-        ch4KgPerUnit: ch4Val,
-        n2oKgPerUnit: n2oVal,
-        gwpSet: fGwpSet || null,
-        factorSource: fFactorSource.trim() || null,
+        factorKgCo2ePerUnit: Number(fValue),
         gasScope: fScope,
         referenceSource: fReference.trim(),
-        effectiveYear: effYear,
+        effectiveYear: Number(fEffectiveYear),
         gwpReference: fGwpRef.trim() || undefined,
         verificationStatus: fVerificationStatus,
         notes: fNotes.trim() || undefined,
@@ -543,16 +403,14 @@ export default function GhgInventoryView({
       setShowFactorModal(false);
       resetFactorForm();
     } catch (err: any) {
-      const msg = err?.message || 'Gagal menyimpan faktor emisi.';
-      setFactorFormError(msg);
-      triggerToast(msg, 'error');
+      triggerToast(err?.message || 'Gagal menyimpan faktor emisi.', 'error');
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleDeleteFactor = async () => {
-    if (!deleteFactorTarget || isSaving) return;
+    if (!deleteFactorTarget) return;
     if (!canDelete) return onUnauthorizedAction('Hapus Master Faktor Emisi');
     try {
       setIsSaving(true);
@@ -609,20 +467,6 @@ export default function GhgInventoryView({
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {allowManageFactors && (
-            <button
-              type="button"
-              onClick={() => {
-                setGwpFormError(null);
-                setGwpDraftSets(effectiveGwpSets.sets.map((s) => ({ ...s })));
-                setShowGwpPanel(!showGwpPanel);
-              }}
-              className="px-3.5 py-2 bg-bg-2/80 border border-border-neon hover:border-neon-cyan/50 text-text-hi text-xs font-semibold rounded-xl flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
-            >
-              <Sliders className="w-4 h-4 text-neon-cyan" />
-              Master Set GWP
-            </button>
-          )}
           <button
             type="button"
             onClick={handleExport}
@@ -641,7 +485,7 @@ export default function GhgInventoryView({
               <Plus className="w-4 h-4" />
               Catat Aktivitas GRK
             </button>
-          ) : allowManageFactors ? (
+          ) : (
             <button
               type="button"
               onClick={openCreateFactor}
@@ -650,191 +494,9 @@ export default function GhgInventoryView({
               <Plus className="w-4 h-4" />
               Tambah Faktor Emisi
             </button>
-          ) : null}
+          )}
         </div>
       </div>
-
-      {/* Master Set GWP Panel (D-06) */}
-      {showGwpPanel && allowManageFactors && (
-        <div className="glass-panel rounded-2xl p-5 space-y-4 border border-neon-cyan/30">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-border-subtle pb-3">
-            <div>
-              <h4 className="text-xs font-bold uppercase tracking-wider text-neon-cyan font-heading">
-                Master Global Warming Potential — GWP Multi-Gas (app_meta/gwp_sets)
-              </h4>
-              <p className="text-[11px] text-text-mid mt-0.5">
-                Kosongkan (= null) bila belum diverifikasi dari IPCC AR5/AR6 atau regulasi nasional KLH/BPLH. Faktor multi-gas dengan nilai GWP masih null akan berstatus PERLU VERIFIKASI.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowGwpPanel(false)}
-              className="text-xs text-text-mid hover:text-text-hi cursor-pointer self-start"
-            >
-              Tutup
-            </button>
-          </div>
-          <div className="space-y-3">
-            {gwpDraftSets.map((entry, idx) => (
-              <div key={entry.id} className="p-3.5 rounded-xl bg-bg-2/70 border border-border-subtle space-y-2">
-                <div className="grid grid-cols-1 md:grid-cols-6 gap-3 items-end">
-                  <div className="md:col-span-2">
-                    <label className="block text-[10px] text-text-low font-bold uppercase mb-1">Set {entry.id} — Label</label>
-                    <input
-                      type="text"
-                      value={entry.label}
-                      onChange={(e) => {
-                        const next = [...gwpDraftSets];
-                        next[idx] = { ...entry, label: e.target.value };
-                        setGwpDraftSets(next);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-xs"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-text-low font-bold uppercase mb-1">GWP CO₂</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      placeholder="null"
-                      value={entry.co2Gwp === null ? '' : entry.co2Gwp}
-                      onChange={(e) => {
-                        const next = [...gwpDraftSets];
-                        next[idx] = { ...entry, co2Gwp: e.target.value.trim() === '' ? null : Number(e.target.value) };
-                        setGwpDraftSets(next);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-text-low font-bold uppercase mb-1">GWP CH₄</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      placeholder="null"
-                      value={entry.ch4Gwp === null ? '' : entry.ch4Gwp}
-                      onChange={(e) => {
-                        const next = [...gwpDraftSets];
-                        next[idx] = { ...entry, ch4Gwp: e.target.value.trim() === '' ? null : Number(e.target.value) };
-                        setGwpDraftSets(next);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-text-low font-bold uppercase mb-1">GWP N₂O</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      min={0}
-                      placeholder="null"
-                      value={entry.n2oGwp === null ? '' : entry.n2oGwp}
-                      onChange={(e) => {
-                        const next = [...gwpDraftSets];
-                        next[idx] = { ...entry, n2oGwp: e.target.value.trim() === '' ? null : Number(e.target.value) };
-                        setGwpDraftSets(next);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-xs font-mono"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-[10px] text-text-low font-bold uppercase mb-1">Verifikasi</label>
-                    <select
-                      value={entry.verificationStatus}
-                      onChange={(e) => {
-                        const next = [...gwpDraftSets];
-                        next[idx] = { ...entry, verificationStatus: e.target.value as any };
-                        setGwpDraftSets(next);
-                      }}
-                      className="w-full px-2.5 py-1.5 text-xs"
-                    >
-                      <option value="Perlu verifikasi">Perlu verifikasi</option>
-                      <option value="Terverifikasi">Terverifikasi</option>
-                    </select>
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-[10px] text-text-low font-bold uppercase mb-1">Sumber Referensi GWP</label>
-                  <input
-                    type="text"
-                    value={entry.referenceSource}
-                    onChange={(e) => {
-                      const next = [...gwpDraftSets];
-                      next[idx] = { ...entry, referenceSource: e.target.value };
-                      setGwpDraftSets(next);
-                    }}
-                    className="w-full px-2.5 py-1.5 text-xs"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-          {gwpFormError && (
-            <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red">
-              {gwpFormError}
-            </div>
-          )}
-          <div className="flex justify-end gap-2 pt-2 border-t border-border-subtle">
-            <button
-              type="button"
-              disabled={isSavingGwp}
-              onClick={() => setShowGwpPanel(false)}
-              className="px-4 py-1.5 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              disabled={isSavingGwp}
-              onClick={async () => {
-                if (!allowManageFactors || isSavingGwp) return;
-                setGwpFormError(null);
-                for (const entry of gwpDraftSets) {
-                  if (!entry.label.trim()) {
-                    const msg = `Label untuk set GWP ${entry.id} wajib diisi.`;
-                    setGwpFormError(msg);
-                    triggerToast(msg, 'error');
-                    return;
-                  }
-                  if (!entry.referenceSource.trim()) {
-                    const msg = `Sumber referensi untuk set GWP ${entry.id} wajib diisi.`;
-                    setGwpFormError(msg);
-                    triggerToast(msg, 'error');
-                    return;
-                  }
-                  if (
-                    (entry.co2Gwp !== null && (!Number.isFinite(entry.co2Gwp) || entry.co2Gwp < 0)) ||
-                    (entry.ch4Gwp !== null && (!Number.isFinite(entry.ch4Gwp) || entry.ch4Gwp < 0)) ||
-                    (entry.n2oGwp !== null && (!Number.isFinite(entry.n2oGwp) || entry.n2oGwp < 0))
-                  ) {
-                    const msg = `Nilai GWP pada set ${entry.id} harus >= 0 atau dikosongkan.`;
-                    setGwpFormError(msg);
-                    triggerToast(msg, 'error');
-                    return;
-                  }
-                }
-                try {
-                  setIsSavingGwp(true);
-                  await gwpSetsService.save({ sets: gwpDraftSets });
-                  triggerToast('Master Set GWP berhasil disimpan.', 'success');
-                  setShowGwpPanel(false);
-                } catch (err: any) {
-                  const msg = err?.message || 'Gagal menyimpan master GWP.';
-                  setGwpFormError(msg);
-                  triggerToast(msg, 'error');
-                } finally {
-                  setIsSavingGwp(false);
-                }
-              }}
-              className="neon-btn-primary px-4 py-1.5 text-xs rounded-xl cursor-pointer disabled:opacity-50"
-            >
-              {isSavingGwp ? 'Menyimpan...' : 'Simpan Master GWP'}
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* Warning if master factors empty */}
       {factors.length === 0 && (
@@ -948,32 +610,6 @@ export default function GhgInventoryView({
             </div>
           </div>
 
-          {/* Per-Gas Breakdown Strip (D-06) */}
-          {(annualRecap.gasSummary.totalCo2Kg > 0 ||
-            annualRecap.gasSummary.totalCh4Kg > 0 ||
-            annualRecap.gasSummary.totalN2oKg > 0) && (
-            <div className="glass-panel rounded-2xl p-3.5 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
-              <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-bg-2/60 border border-border-subtle">
-                <span className="text-text-mid font-semibold">CO₂</span>
-                <span className="text-text-hi font-bold tabular-nums">
-                  {annualRecap.gasSummary.totalCo2Kg.toLocaleString('id-ID')} kg ({annualRecap.gasSummary.totalCo2T.toLocaleString('id-ID')} tCO₂e)
-                </span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-bg-2/60 border border-border-subtle">
-                <span className="text-text-mid font-semibold">CH₄</span>
-                <span className="text-text-hi font-bold tabular-nums">
-                  {annualRecap.gasSummary.totalCh4Kg.toLocaleString('id-ID')} kg ({annualRecap.gasSummary.totalCh4Co2eT.toLocaleString('id-ID')} tCO₂e)
-                </span>
-              </div>
-              <div className="flex items-center justify-between px-3 py-1.5 rounded-xl bg-bg-2/60 border border-border-subtle">
-                <span className="text-text-mid font-semibold">N₂O</span>
-                <span className="text-text-hi font-bold tabular-nums">
-                  {annualRecap.gasSummary.totalN2oKg.toLocaleString('id-ID')} kg ({annualRecap.gasSummary.totalN2oCo2eT.toLocaleString('id-ID')} tCO₂e)
-                </span>
-              </div>
-            </div>
-          )}
-
           {/* Monthly Chart */}
           {annualRecap.monthlySeries.length > 0 && (
             <div className="glass-panel rounded-2xl p-5">
@@ -1075,7 +711,7 @@ export default function GhgInventoryView({
                                 })}
                               </span>
                               {item.calculationStatus === 'PERLU VERIFIKASI' && (
-                                <div className="text-[10.5px] text-neon-amber uppercase">Perlu Verifikasi</div>
+                                <div className="text-[9px] text-neon-amber uppercase">Perlu Verifikasi</div>
                               )}
                             </div>
                           ) : (
@@ -1112,21 +748,6 @@ export default function GhgInventoryView({
                 </table>
               )}
             </div>
-            {hasMoreOlder && onLoadOlder && (
-              <div className="px-5 py-3 border-t border-border-subtle bg-bg-2/40 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-                <span className="text-text-mid">
-                  Menampilkan data aktivitas GRK dalam rentang 12 bulan terakhir.
-                </span>
-                <button
-                  type="button"
-                  disabled={isLoadingOlder}
-                  onClick={onLoadOlder}
-                  className="px-3.5 py-1.5 rounded-xl bg-bg-1 border border-border-neon hover:border-neon-cyan text-neon-cyan font-bold cursor-pointer disabled:opacity-50"
-                >
-                  {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
-                </button>
-              </div>
-            )}
           </div>
         </>
       )}
@@ -1154,8 +775,8 @@ export default function GhgInventoryView({
                 icon={Sliders}
                 title="Belum ada Master Faktor Emisi tersimpan"
                 description="Tambahkan faktor emisi resmi beserta sumber referensinya untuk mengaktifkan perhitungan otomatis GRK."
-                actionLabel={allowManageFactors ? 'Tambah Faktor Emisi' : undefined}
-                onAction={allowManageFactors ? openCreateFactor : undefined}
+                actionLabel={canEdit ? 'Tambah Faktor Emisi' : undefined}
+                onAction={canEdit ? openCreateFactor : undefined}
               />
             ) : (
               <table className="neon-table text-left text-xs">
@@ -1185,7 +806,7 @@ export default function GhgInventoryView({
                       </td>
                       <td className="p-3.5 text-text-mid max-w-xs">
                         <div>{f.referenceSource}</div>
-                        <span className={`inline-block mt-0.5 text-[10.5px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border ${
+                        <span className={`inline-block mt-0.5 text-[9px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border ${
                           f.verificationStatus === 'Terverifikasi'
                             ? 'bg-neon-green/10 text-neon-green border-neon-green/35'
                             : 'bg-neon-amber/10 text-neon-amber border-neon-amber/35'
@@ -1196,7 +817,7 @@ export default function GhgInventoryView({
                       <td className="p-3.5 text-center font-mono text-text-hi tabular-nums">{f.effectiveYear}</td>
                       <td className="p-3.5 text-center pr-5">
                         <div className="flex items-center justify-center gap-1">
-                          {allowManageFactors && (
+                          {canEdit && (
                             <button
                               type="button"
                               onClick={() => openEditFactor(f)}
@@ -1241,11 +862,6 @@ export default function GhgInventoryView({
                 </button>
               </div>
               <form onSubmit={handleActSubmit} className="p-6 overflow-y-auto space-y-4">
-                {actFormError && (
-                  <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red">
-                    {actFormError}
-                  </div>
-                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[11px] font-bold text-text-mid uppercase mb-1">Tanggal *</label>
@@ -1284,9 +900,11 @@ export default function GhgInventoryView({
                     <input
                       type="text"
                       required
-                      value={unit}
+                      value={selectedFactor ? selectedFactor.unit : unit}
+                      disabled={!!selectedFactor}
                       onChange={(e) => {
                         setUnit(e.target.value);
+                        setFactorId('');
                       }}
                       className="w-full px-3 py-2 text-xs"
                     />
@@ -1300,7 +918,7 @@ export default function GhgInventoryView({
                       onChange={(e) => {
                         setFactorId(e.target.value);
                         const found = factors.find((f) => f.id === e.target.value);
-                        if (found && !unit.trim()) setUnit(found.unit);
+                        if (found) setUnit(found.unit);
                       }}
                       className="w-full px-3 py-2 text-xs"
                     >
@@ -1352,10 +970,10 @@ export default function GhgInventoryView({
                   <textarea rows={2} value={actNotes} onChange={(e) => setActNotes(e.target.value)} className="w-full px-3 py-2 text-xs resize-none" />
                 </div>
                 <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
-                  <button type="button" disabled={isSaving} onClick={() => setShowActModal(false)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">
+                  <button type="button" onClick={() => setShowActModal(false)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
                     Batal
                   </button>
-                  <button type="submit" disabled={isSaving} className="neon-btn-primary px-5 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50">
+                  <button type="submit" disabled={isSaving} className="neon-btn-primary px-5 py-2 text-xs rounded-xl cursor-pointer">
                     {isSaving ? 'Menyimpan...' : 'Simpan Log GRK'}
                   </button>
                 </div>
@@ -1379,11 +997,6 @@ export default function GhgInventoryView({
                 </button>
               </div>
               <form onSubmit={handleFactorSubmit} className="p-6 overflow-y-auto space-y-4">
-                {factorFormError && (
-                  <div className="p-3 rounded-xl bg-neon-red/10 border border-neon-red/35 text-xs text-neon-red">
-                    {factorFormError}
-                  </div>
-                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[11px] font-bold text-text-mid uppercase mb-1">Kategori Aktivitas *</label>
@@ -1425,40 +1038,6 @@ export default function GhgInventoryView({
                     <label className="block text-[11px] font-bold text-text-mid uppercase mb-1">Referensi GWP (Bila digunakan)</label>
                     <input type="text" value={fGwpRef} onChange={(e) => setFGwpRef(e.target.value)} placeholder="Contoh: AR5 / AR6 IPCC" className="w-full px-3 py-2 text-xs" />
                   </div>
-                  <div className="sm:col-span-2 p-3 rounded-xl bg-bg-2/60 border border-border-subtle space-y-3">
-                    <div className="text-[11px] font-bold text-neon-cyan uppercase">
-                      Komposisi Multi-Gas &amp; Set GWP (Opsional — Kosongkan jika memakai faktor gabungan kgCO₂e)
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[10px] font-bold text-text-low uppercase mb-1">CO₂ (kg/unit)</label>
-                        <input type="number" step="0.000001" min={0} placeholder="null" value={fCo2PerUnit} onChange={(e) => setFCo2PerUnit(e.target.value)} className="w-full px-2.5 py-1.5 text-xs font-mono" />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-text-low uppercase mb-1">CH₄ (kg/unit)</label>
-                        <input type="number" step="0.000001" min={0} placeholder="null" value={fCh4PerUnit} onChange={(e) => setFCh4PerUnit(e.target.value)} className="w-full px-2.5 py-1.5 text-xs font-mono" />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-text-low uppercase mb-1">N₂O (kg/unit)</label>
-                        <input type="number" step="0.000001" min={0} placeholder="null" value={fN2oPerUnit} onChange={(e) => setFN2oPerUnit(e.target.value)} className="w-full px-2.5 py-1.5 text-xs font-mono" />
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div>
-                        <label className="block text-[10px] font-bold text-text-low uppercase mb-1">Set GWP Master</label>
-                        <select value={fGwpSet} onChange={(e) => setFGwpSet(e.target.value as any)} className="w-full px-2.5 py-1.5 text-xs">
-                          <option value="">-- Tidak menggunakan Set GWP Multi-Gas --</option>
-                          <option value="IPCC_AR5">IPCC_AR5</option>
-                          <option value="IPCC_AR6">IPCC_AR6</option>
-                          <option value="CUSTOM">CUSTOM</option>
-                        </select>
-                      </div>
-                      <div>
-                        <label className="block text-[10px] font-bold text-text-low uppercase mb-1">Detail Sumber Faktor Gas</label>
-                        <input type="text" placeholder="Contoh: IPCC 2006 Vol.2 Ch.3" value={fFactorSource} onChange={(e) => setFFactorSource(e.target.value)} className="w-full px-2.5 py-1.5 text-xs" />
-                      </div>
-                    </div>
-                  </div>
                   <div className="sm:col-span-2">
                     <label className="block text-[11px] font-bold text-text-mid uppercase mb-1">Status Verifikasi Faktor *</label>
                     <select value={fVerificationStatus} onChange={(e) => setFVerificationStatus(e.target.value as any)} className="w-full px-3 py-2 text-xs">
@@ -1476,10 +1055,10 @@ export default function GhgInventoryView({
                   </div>
                 </div>
                 <div className="flex justify-end gap-2 pt-3 border-t border-border-subtle">
-                  <button type="button" disabled={isSaving} onClick={() => setShowFactorModal(false)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">
+                  <button type="button" onClick={() => setShowFactorModal(false)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
                     Batal
                   </button>
-                  <button type="submit" disabled={isSaving} className="neon-btn-primary px-5 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50">
+                  <button type="submit" disabled={isSaving} className="neon-btn-primary px-5 py-2 text-xs rounded-xl cursor-pointer">
                     {isSaving ? 'Menyimpan...' : 'Simpan Faktor Emisi'}
                   </button>
                 </div>
@@ -1499,11 +1078,11 @@ export default function GhgInventoryView({
                 Catatan aktivitas <strong>{deleteActTarget.activityCategory}</strong> ({deleteActTarget.date}) akan dihapus permanen.
               </p>
               <div className="flex justify-end gap-2">
-                <button type="button" disabled={isSaving} onClick={() => setDeleteActTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">
+                <button type="button" onClick={() => setDeleteActTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
                   Batal
                 </button>
-                <button type="button" disabled={isSaving} onClick={handleDeleteAct} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50">
-                  {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
+                <button type="button" disabled={isSaving} onClick={handleDeleteAct} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer">
+                  Ya, Hapus
                 </button>
               </div>
             </div>
@@ -1520,11 +1099,11 @@ export default function GhgInventoryView({
                 Faktor <strong>{deleteFactorTarget.factorName}</strong> akan dihapus dari master.
               </p>
               <div className="flex justify-end gap-2">
-                <button type="button" disabled={isSaving} onClick={() => setDeleteFactorTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50">
+                <button type="button" onClick={() => setDeleteFactorTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi cursor-pointer">
                   Batal
                 </button>
-                <button type="button" disabled={isSaving} onClick={handleDeleteFactor} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer disabled:opacity-50">
-                  {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
+                <button type="button" disabled={isSaving} onClick={handleDeleteFactor} className="neon-btn-danger px-4 py-2 text-xs rounded-xl cursor-pointer">
+                  Ya, Hapus
                 </button>
               </div>
             </div>

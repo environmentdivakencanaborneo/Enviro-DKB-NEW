@@ -4,13 +4,12 @@
  */
 
 import React, { useState, useEffect } from 'react';
-import Modal from './Modal';
 import { GoogleSyncConfig } from '../types';
-import { canAccessModule, isAdmin, isStrictAdmin, isSuperintendent, effectiveRole } from '../services/permissionService';
-import { ROLES, MANAGER_ASSIGNABLE_ROLES, isBreakGlassEmail, normalizeRole, roleDocIdFor } from '../utils/roles';
-import { useFeatureFlags, saveFeatureFlags, type FeatureFlags } from '../services/featureFlagService';
+import { canAccessModule } from '../services/permissionService';
+import { ROLES } from '../utils/roles';
 import {
   X,
+  HelpCircle,
   RefreshCw,
   User,
   Save,
@@ -27,20 +26,20 @@ import {
   FileJson,
   CheckCircle2,
 } from 'lucide-react';
-import { auth, db, isAppCheckActive } from '../utils/firebaseAuth';
+import { auth, db } from '../utils/firebaseAuth';
 import { useAuth } from '../services/authService';
 import {
   backupService,
   BackupStatus,
   DriveBackupFile,
   BackupPreviewSummary,
-  RestoreDryRunReport,
   RestoreExecutionReport,
   decryptAndVerifyBackup,
 } from '../services/backupService';
 import { BACKUP_INVENTORY, RESTORE_EXCLUDED_COLLECTIONS } from '../constants/collections';
 import { exportAllDataToXLSX } from '../services/exportService';
-import { collection, getDocs, doc, query, where, writeBatch, serverTimestamp } from 'firebase/firestore';
+import { collection, getDocs, doc, setDoc } from 'firebase/firestore';
+import { auditService } from '../services/auditService';
 import {
   WastewaterData, RainfallData, NurseryData,
   ReclamationPlan, ReclamationGuarantee,
@@ -74,12 +73,9 @@ export default function SettingsModals({
   onLogout,
   onBackupStatusChange
 }: SettingsModalsProps) {
-  const { updateUserProfile, token: authServiceToken, connectGoogleDrive, logout: authLogout, profile } = useAuth();
+  const { updateUserProfile, token: authServiceToken, loginWithGoogle, logout: authLogout, profile } = useAuth();
   const canManageBackups = canAccessModule(profile, 'backup_restore');
-  const canManageRoles = isAdmin(profile);
-  const isStrictAdminUser = isStrictAdmin(profile);
-  const assignableRoles = isStrictAdminUser ? ROLES : MANAGER_ASSIGNABLE_ROLES;
-  const canReadConfidential = isSuperintendent(profile) || effectiveRole(profile) === 'Auditor';
+  const canManageRoles = canAccessModule(profile, 'role_management');
 
   // Live Google Auth state
   const [googleUser, setGoogleUser] = useState<any>(null);
@@ -94,16 +90,9 @@ export default function SettingsModals({
   const [backupFiles, setBackupFiles] = useState<DriveBackupFile[]>([]);
   const [customFileName, setCustomFileName] = useState('');
   const [backupPassphrase, setBackupPassphrase] = useState('');
-  const [includePhotos, setIncludePhotos] = useState(false);
   const [isLoadingBackups, setIsLoadingBackups] = useState(false);
   const [isExportingLocal, setIsExportingLocal] = useState(false);
   const [backupActionStatus, setBackupActionStatus] = useState<BackupStatus>({ status: 'idle', lastSynced: null });
-  const [isRegeneratingVerify, setIsRegeneratingVerify] = useState(false);
-  const [verifyRegenStatus, setVerifyRegenStatus] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
-  const featureFlags = useFeatureFlags();
-  const appCheckReady = isAppCheckActive();
-  const [savingFlagKey, setSavingFlagKey] = useState<keyof FeatureFlags | null>(null);
-  const [flagConfigStatus, setFlagConfigStatus] = useState<{ type: 'success' | 'error'; msg: string } | null>(null);
 
   // Preview + Restore Flow state
   const [selectedSourceLabel, setSelectedSourceLabel] = useState<string | null>(null);
@@ -113,8 +102,6 @@ export default function SettingsModals({
   const [previewError, setPreviewError] = useState<string | null>(null);
   const [restoreMode, setRestoreMode] = useState<'merge' | 'replace'>('merge');
   const [replaceConfirmed, setReplaceConfirmed] = useState(false);
-  const [dryRunReport, setDryRunReport] = useState<RestoreDryRunReport | null>(null);
-  const [isRunningDryRun, setIsRunningDryRun] = useState(false);
   const [restoreProgress, setRestoreProgress] = useState<string | null>(null);
   const [restoreReport, setRestoreReport] = useState<RestoreExecutionReport | null>(null);
 
@@ -152,7 +139,7 @@ export default function SettingsModals({
     setIsGAuthLoading(true);
     setAuthError(null);
     try {
-      await connectGoogleDrive();
+      await loginWithGoogle();
       onRefresh();
     } catch (err: any) {
       setAuthError(err?.message || 'Akses ditolak / Gagal menghubungkan ke akun Google.');
@@ -184,23 +171,13 @@ export default function SettingsModals({
     }
 
     setIsExportingLocal(true);
-    setBackupActionStatus({
-      status: 'syncing',
-      lastSynced: null,
-      message: `Mengenkripsi snapshot ${BACKUP_INVENTORY.length} koleksi${includePhotos ? ' (termasuk foto sampling)' : ''}...`,
-    });
+    setBackupActionStatus({ status: 'syncing', lastSynced: null, message: 'Mengenkripsi snapshot 32 koleksi...' });
     try {
-      const res = await backupService.exportEncryptedToLocalFile(backupPassphrase, customFileName, {
-        includePhotos,
-      });
+      const res = await backupService.exportEncryptedToLocalFile(backupPassphrase, customFileName);
       setBackupActionStatus({
         status: 'synced',
         lastSynced: new Date().toLocaleTimeString('id-ID'),
-        isPartial: res.isPartial,
-        failedCollections: res.failedCollections,
-        message: res.isPartial
-          ? `BACKUP PARSIAL "${res.fileName}" (${(res.sizeBytes / 1024).toFixed(1)} KB, ${res.totalDocs} dok) diunduh. Koleksi gagal dibaca (${res.failedCollections.length}): ${res.failedCollections.map((f) => f.collection).join(', ')}.`
-          : `Berkas terenkripsi "${res.fileName}" (${(res.sizeBytes / 1024).toFixed(1)} KB, ${res.totalDocs} dok) berhasil diunduh.`,
+        message: `Berkas terenkripsi "${res.fileName}" (${(res.sizeBytes / 1024).toFixed(1)} KB) berhasil diunduh.`,
       });
       setCustomFileName('');
     } catch (err: any) {
@@ -237,36 +214,16 @@ export default function SettingsModals({
         (status) => {
           setBackupActionStatus(status);
           onBackupStatusChange?.(status);
-        },
-        { includePhotos }
+        }
       );
       if (success) {
         setCustomFileName('');
+        onBackupStatusChange?.({ status: 'synced', lastSynced: new Date().toISOString() });
         const files = await backupService.getBackupsFromGoogleDrive(authServiceToken);
         setBackupFiles(files);
       }
     } catch (err: any) {
       setBackupActionStatus({ status: 'error', lastSynced: null, message: err?.message || 'Kesalahan proses cadangan.' });
-    }
-  };
-
-  const handleRegenerateVerifyDocs = async () => {
-    if (!isStrictAdminUser) return;
-    setIsRegeneratingVerify(true);
-    setVerifyRegenStatus(null);
-    try {
-      const res = await backupService.regenerateVerifyDocs();
-      setVerifyRegenStatus({
-        type: 'success',
-        msg: `Regenerasi QR selesai: ${res.updated} token diperbarui, ${res.skipped} dilewati dari ${res.processed} laporan evidence.`,
-      });
-    } catch (err: any) {
-      setVerifyRegenStatus({
-        type: 'error',
-        msg: err?.message || 'Gagal meregenerasi dokumen verifikasi QR publik.',
-      });
-    } finally {
-      setIsRegeneratingVerify(false);
     }
   };
 
@@ -313,7 +270,6 @@ export default function SettingsModals({
   const setRestoreErrorReset = () => {
     setPreviewError(null);
     setPreviewSummary(null);
-    setDryRunReport(null);
     setRestoreReport(null);
     setReplaceConfirmed(false);
     setRestorePassphrase('');
@@ -322,7 +278,6 @@ export default function SettingsModals({
   const handleDecryptPreview = async () => {
     if (!rawBackupObj) return;
     setPreviewError(null);
-    setDryRunReport(null);
     try {
       const summary = await decryptAndVerifyBackup(rawBackupObj, restorePassphrase);
       setPreviewSummary(summary);
@@ -332,30 +287,8 @@ export default function SettingsModals({
     }
   };
 
-  const handleRunDryRun = async () => {
-    if (!previewSummary || !canManageBackups) return;
-    setIsRunningDryRun(true);
-    setPreviewError(null);
-    try {
-      const report = await backupService.dryRunRestore(previewSummary.payload, {
-        mode: restoreMode,
-        isStrictAdmin: isStrictAdminUser,
-      });
-      setDryRunReport(report);
-    } catch (err: any) {
-      setPreviewError(err?.message || 'Gagal menjalankan simulasi dry-run.');
-      setDryRunReport(null);
-    } finally {
-      setIsRunningDryRun(false);
-    }
-  };
-
   const handleExecuteRestore = async () => {
     if (!previewSummary || !canManageBackups) return;
-    if (!dryRunReport || dryRunReport.mode !== restoreMode) {
-      setPreviewError('Jalankan Simulasi (Dry-Run) pada berkas & mode ini terlebih dahulu sebelum mengeksekusi Restore.');
-      return;
-    }
     if (restoreMode === 'replace' && !replaceConfirmed) {
       setPreviewError('Centang konfirmasi penghapusan/penggantian penuh untuk mode Replace.');
       return;
@@ -367,7 +300,6 @@ export default function SettingsModals({
       const report = await backupService.restoreBackupToFirestore(previewSummary.payload, {
         mode: restoreMode,
         adminConfirmedReplace: restoreMode === 'replace' ? replaceConfirmed : false,
-        isStrictAdmin: isStrictAdminUser,
       });
       setRestoreReport(report);
       setRestoreProgress(null);
@@ -399,7 +331,7 @@ export default function SettingsModals({
     setIsLoadingRoles(true);
     try {
       const snap = await getDocs(collection(db, 'roles'));
-      const list = snap.docs.map((d) => ({ email: d.id, role: normalizeRole(d.data().level) }));
+      const list = snap.docs.map((d) => ({ email: d.id, role: d.data().level || 'Viewer' }));
       setRolesList(list);
     } catch (e) {
       console.error(e);
@@ -409,92 +341,22 @@ export default function SettingsModals({
   };
 
   const handleRoleChange = async (email: string, newRole: string) => {
-    if (!canManageRoles || !auth.currentUser?.uid || !auth.currentUser?.email) return;
-    if (email.toLowerCase() === auth.currentUser.email.toLowerCase()) {
-      setRoleUpdateMsg({ type: 'error', msg: 'Tidak dapat mengubah peran akun milik sendiri.' });
-      return;
-    }
-    if (isBreakGlassEmail(email)) {
-      setRoleUpdateMsg({ type: 'error', msg: 'Peran akun Admin darurat (break-glass) selalu Admin dan tidak dapat diubah.' });
-      return;
-    }
-    const existingItem = rolesList.find((r) => r.email === email);
-    const oldRole = existingItem?.role || 'Viewer';
-    const canonicalNewRole = normalizeRole(newRole);
-    if (!isStrictAdminUser) {
-      if (
-        !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(oldRole) ||
-        !(MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(canonicalNewRole)
-      ) {
-        setRoleUpdateMsg({ type: 'error', msg: 'Environment Manager hanya dapat menetapkan peran hingga Environment Superintendent.' });
-        return;
-      }
-    }
+    if (!canManageRoles) return;
     setRoleUpdateMsg(null);
     try {
-      const batch = writeBatch(db);
-      const normalizedRoleId = roleDocIdFor(email);
-
-      if (isStrictAdminUser) {
-        const matchedUsersSnap = await getDocs(query(collection(db, 'users'), where('email', '==', normalizedRoleId)));
-        matchedUsersSnap.forEach((userDoc) => {
-          batch.update(doc(db, 'users', userDoc.id), {
-            role: canonicalNewRole,
-            updatedAt: serverTimestamp(),
-          });
-        });
-        if (email !== normalizedRoleId) {
-          const mixedUsersSnap = await getDocs(query(collection(db, 'users'), where('email', '==', email)));
-          mixedUsersSnap.forEach((userDoc) => {
-            batch.update(doc(db, 'users', userDoc.id), {
-              role: canonicalNewRole,
-              updatedAt: serverTimestamp(),
-            });
-          });
-          batch.delete(doc(db, 'roles', email));
-        }
-      }
-
-      batch.set(
-        doc(db, 'roles', normalizedRoleId),
-        {
-          email: normalizedRoleId,
-          level: canonicalNewRole,
-          updatedAt: serverTimestamp(),
-          updatedBy: auth.currentUser.email,
-        },
-        { merge: true }
-      );
-
-      const logId = `LOG-${crypto.randomUUID()}`;
-      batch.set(doc(db, 'audit_logs', logId), {
-        id: logId,
-        uid: auth.currentUser.uid,
-        timestamp: serverTimestamp(),
-        user: auth.currentUser.email,
-        actorName: (profile?.fullName || profile?.name || auth.currentUser.email).slice(0, 120),
-        actorRole: effectiveRole(profile) || (isStrictAdminUser ? 'Admin' : 'Environment Manager'),
+      await setDoc(doc(db, 'roles', email), { level: newRole, updatedAt: new Date().toISOString() }, { merge: true });
+      await auditService.createLog({
         module: 'role_management',
         collection: 'roles',
-        recordId: normalizedRoleId.slice(0, 128),
+        recordId: email,
         action: 'role_change',
-        details: `Changed role for ${email} from ${oldRole} to ${canonicalNewRole}`.slice(0, 995),
-        beforeData: { role: oldRole },
-        afterData: { role: canonicalNewRole },
-        status: 'SUCCESS',
-        source: 'client',
+        details: `Changed role for ${email} to ${newRole}`,
       });
-
-      await batch.commit();
-      setRolesList((prev) =>
-        prev
-          .map((r) => (r.email === email ? { email: normalizedRoleId, role: canonicalNewRole } : r))
-          .filter((r, idx, arr) => arr.findIndex((x) => x.email === r.email) === idx)
-      );
-      setRoleUpdateMsg({ type: 'success', msg: `Berhasil mengubah peran ${normalizedRoleId}` });
+      setRolesList((prev) => prev.map((r) => (r.email === email ? { ...r, role: newRole } : r)));
+      setRoleUpdateMsg({ type: 'success', msg: `Berhasil mengubah role ${email}` });
       setTimeout(() => setRoleUpdateMsg(null), 3000);
     } catch (e: any) {
-      setRoleUpdateMsg({ type: 'error', msg: e.message || 'Gagal mengubah peran' });
+      setRoleUpdateMsg({ type: 'error', msg: e.message || 'Gagal mengubah role' });
     }
   };
 
@@ -526,19 +388,16 @@ export default function SettingsModals({
     setXlsxExportStatus('idle');
     try {
       const [
-        wwSnap, rfSnap, nsSnap, rpSnap, rgSnap, wb3Snap, docSnap, costSnap, swSnap, surfSnap, nsoSnap,
+        wwSnap, rfSnap, nsSnap, rcSnap, wb3Snap, docSnap, costSnap, swSnap, surfSnap, nsoSnap,
         capaSnap, cmSnap, incSnap, regSnap, amdSnap, airSnap, topsoilSnap, bioSnap, iadlSnap, properSnap
       ] = await Promise.all([
         getDocs(collection(db, 'wastewater')),
         getDocs(collection(db, 'rainfall')),
         getDocs(collection(db, 'nursery')),
-        getDocs(query(collection(db, 'reclamation'), where('id', '>=', 'RP-'), where('id', '<', 'RP.'))),
-        canReadConfidential
-          ? getDocs(query(collection(db, 'reclamation'), where('id', '>=', 'RG-'), where('id', '<', 'RG.')))
-          : Promise.resolve(null),
+        getDocs(collection(db, 'reclamation')),
         getDocs(collection(db, 'waste_b3')),
         getDocs(collection(db, 'documents')),
-        canReadConfidential ? getDocs(collection(db, 'costs')) : Promise.resolve(null),
+        getDocs(collection(db, 'costs')),
         getDocs(collection(db, 'solid_waste')),
         getDocs(collection(db, 'surfacewater')),
         getDocs(collection(db, 'nursery_stock_out')),
@@ -551,20 +410,20 @@ export default function SettingsModals({
         getDocs(collection(db, 'topsoil_erosion')),
         getDocs(collection(db, 'biodiversity')),
         getDocs(collection(db, 'iadl_risk')),
-        canReadConfidential ? getDocs(collection(db, 'proper_rkab')) : Promise.resolve(null),
+        getDocs(collection(db, 'proper_rkab')),
       ]);
 
       await exportAllDataToXLSX({
         wastewater:            wwSnap.docs.map(d => d.data() as WastewaterData),
         rainfall:              rfSnap.docs.map(d => d.data() as RainfallData),
         nursery:               nsSnap.docs.map(d => d.data() as NurseryData),
-        reclamationPlans:      rpSnap.docs.map(d => d.data() as ReclamationPlan),
-        reclamationGuarantees: rgSnap ? rgSnap.docs.map(d => d.data() as ReclamationGuarantee) : [],
+        reclamationPlans:      rcSnap.docs.filter(d => d.id.startsWith('RP-')).map(d => d.data() as ReclamationPlan),
+        reclamationGuarantees: rcSnap.docs.filter(d => d.id.startsWith('RG-')).map(d => d.data() as ReclamationGuarantee),
         wasteIn:               wb3Snap.docs.filter(d => d.id.startsWith('WI-')).map(d => d.data() as WasteIn),
         wasteOut:              wb3Snap.docs.filter(d => d.id.startsWith('WO-')).map(d => d.data() as WasteOut),
         documents:             docSnap.docs.filter(d => d.id.startsWith('DOC-')).map(d => d.data() as EnvironmentalDocument),
         calendarEvents:        docSnap.docs.filter(d => d.id.startsWith('EV-')).map(d => d.data() as ComplianceCalendarEvent),
-        environmentalCosts:    costSnap ? costSnap.docs.map(d => d.data() as EnvironmentalCost) : [],
+        environmentalCosts:    costSnap.docs.map(d => d.data() as EnvironmentalCost),
         solidWaste:            swSnap.docs.map(d => d.data() as SolidWasteData),
         surfaceWater:          surfSnap.docs.map(d => d.data() as SurfaceWaterData),
         nurseryStockOut:       nsoSnap.docs.map(d => d.data() as NurseryStockOut),
@@ -577,7 +436,7 @@ export default function SettingsModals({
         topsoilErosions:       topsoilSnap.docs.map(d => d.data() as TopsoilErosionData),
         biodiversity:          bioSnap.docs.map(d => d.data() as BiodiversityData),
         iadlRisks:             iadlSnap.docs.map(d => d.data() as IadlRiskData),
-        properRkab:            properSnap ? properSnap.docs.map(d => d.data() as ProperRkabData) : [],
+        properRkab:            properSnap.docs.map(d => d.data() as ProperRkabData),
       }, user?.company);
 
       setXlsxExportStatus('success');
@@ -594,31 +453,21 @@ export default function SettingsModals({
   return (
     <div id="settings-modals-container">
       {/* BACKUP, RESTORE & EXPORT MODAL */}
-      <Modal
-        isOpen={syncModalOpen}
-        onClose={() => setSyncModalOpen(false)}
-        id="google-sync-settings-modal"
-        titleId="sync-modal-title"
-        maxWidthClass="max-w-3xl"
-        panelClassName="rounded-3xl p-6 shadow-2xl space-y-5 text-left text-text-mid max-h-[92vh]"
-      >
+      {syncModalOpen && (
+        <div id="google-sync-settings-modal" className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-fade-in text-text-mid">
+          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-3xl shadow-2xl space-y-5 text-left animate-slide-up max-h-[92vh] overflow-y-auto">
+
             <div className="flex items-center justify-between pb-3.5 border-b border-border-subtle">
               <div className="flex items-center gap-2">
                 <Database className="text-neon-cyan h-5 w-5" />
-                <h3 id="sync-modal-title" className="text-sm font-bold uppercase tracking-wider text-text-hi font-heading">
+                <h3 className="text-sm font-bold uppercase tracking-wider text-text-hi font-heading">
                   Backup Terenkripsi (AES-256-GCM), Restore &amp; Ekspor Data
                 </h3>
-                <span className="px-1.5 py-0.5 rounded bg-bg-2 border border-border-subtle text-[10.5px] font-mono text-text-mid">
-                  v{typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '3.3.0'}
-                </span>
               </div>
               <button
                 id="sync-modal-close"
-                type="button"
-                aria-label="Tutup pengaturan backup"
-                title="Tutup (Esc)"
                 onClick={() => setSyncModalOpen(false)}
-                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi transition-colors cursor-pointer"
+                className="p-1.5 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi transition-colors cursor-pointer"
               >
                 <X className="h-4.5 w-4.5" />
               </button>
@@ -746,20 +595,6 @@ export default function SettingsModals({
                       />
                     </div>
 
-                    <label className="flex items-start gap-2 p-2.5 rounded-xl bg-bg-0/60 border border-border-subtle cursor-pointer text-[11px]">
-                      <input
-                        id="backup-include-photos-checkbox"
-                        type="checkbox"
-                        checked={includePhotos}
-                        onChange={(e) => setIncludePhotos(e.target.checked)}
-                        className="mt-0.5"
-                      />
-                      <div>
-                        <span className="font-semibold text-text-hi block">Sertakan foto sampling (wastewater_photos)</span>
-                        <span className="text-[10px] text-text-low block">Default tidak dicentang karena ukuran berkas gambar besar.</span>
-                      </div>
-                    </label>
-
                     <div className="grid grid-cols-1 gap-2">
                       <button
                         id="export-local-encrypted-btn"
@@ -796,123 +631,13 @@ export default function SettingsModals({
                     </div>
 
                     {backupActionStatus.message && (
-                      <div className={`p-2.5 rounded-lg text-[10px] font-mono leading-relaxed border space-y-1 ${
+                      <p className={`p-2 rounded-lg text-[10px] font-mono leading-relaxed border ${
                         backupActionStatus.status === 'error' ? 'bg-neon-red/10 border-neon-red/35 text-neon-red' :
-                        backupActionStatus.isPartial ? 'bg-neon-amber/10 border-neon-amber/40 text-neon-amber' :
                         backupActionStatus.status === 'synced' ? 'bg-neon-green/10 border-neon-green/35 text-neon-green' :
                         'bg-bg-0/60 border-border-subtle text-text-mid'
                       }`}>
-                        {backupActionStatus.isPartial && (
-                          <div className="flex items-center gap-1.5 font-bold uppercase">
-                            <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
-                            <span>BACKUP PARSIAL — Sebagian Koleksi Gagal Dibaca</span>
-                          </div>
-                        )}
-                        <p>{backupActionStatus.message}</p>
-                      </div>
-                    )}
-
-                    {isStrictAdminUser && (
-                      <div className="pt-3 border-t border-border-subtle space-y-2.5">
-                        <button
-                          id="regenerate-verify-docs-btn"
-                          type="button"
-                          onClick={handleRegenerateVerifyDocs}
-                          disabled={isRegeneratingVerify}
-                          className="w-full flex items-center justify-center gap-2 px-3 py-2 bg-bg-0/80 hover:border-neon-cyan border border-border-subtle text-text-hi rounded-xl text-[11px] font-semibold cursor-pointer disabled:opacity-50"
-                        >
-                          <RefreshCw className={`h-3.5 w-3.5 text-neon-cyan ${isRegeneratingVerify ? 'animate-spin' : ''}`} />
-                          {isRegeneratingVerify ? 'Meregenerasi Token QR...' : 'Regenerasi Token QR Publik (evidence_verify)'}
-                        </button>
-                        {verifyRegenStatus && (
-                          <p className={`p-2 rounded-lg text-[10px] font-mono border ${verifyRegenStatus.type === 'success' ? 'bg-neon-green/10 border-neon-green/35 text-neon-green' : 'bg-neon-red/10 border-neon-red/35 text-neon-red'}`}>
-                            {verifyRegenStatus.msg}
-                          </p>
-                        )}
-
-                        <div className="p-3 rounded-xl border border-border-neon bg-bg-0/70 space-y-2.5">
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-[11px] font-bold text-text-hi flex items-center gap-1.5">
-                              <Shield className="h-3.5 w-3.5 text-neon-cyan" />
-                              Konfigurasi Keamanan Server &amp; App Check
-                            </span>
-                            <span className={`px-2 py-0.5 rounded-md text-[10px] font-mono font-bold border ${
-                              appCheckReady
-                                ? 'bg-neon-green/15 text-neon-green border-neon-green/40'
-                                : 'bg-neon-amber/15 text-neon-amber border-neon-amber/40'
-                            }`}>
-                              App Check: {appCheckReady ? 'Aktif' : 'Belum Aktif'}
-                            </span>
-                          </div>
-                          <p className="text-[10.5px] text-text-mid leading-relaxed">
-                            Flag <code className="font-mono text-text-hi">serverEvaluation</code> &amp; <code className="font-mono text-text-hi">serverEvidence</code> mewajibkan Firebase App Check aktif di klien agar Cloud Functions callable tidak menolak permintaan.
-                          </p>
-                          <div className="space-y-1.5">
-                            {(
-                              [
-                                { key: 'serverEvaluation', label: 'Evaluasi Baku Mutu Server (serverEvaluation)', requiresAppCheck: true },
-                                { key: 'serverEvidence', label: 'Penerbitan Evidence Server (serverEvidence)', requiresAppCheck: true },
-                                { key: 'roleClaims', label: 'Fallback Custom Claims (roleClaims)', requiresAppCheck: false },
-                              ] as const
-                            ).map((item) => {
-                              const enabled = featureFlags[item.key];
-                              const blockedOffToOn = !enabled && item.requiresAppCheck && !appCheckReady;
-                              return (
-                                <label
-                                  key={item.key}
-                                  className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-bg-1/50 border border-border-subtle text-[11px]"
-                                >
-                                  <span className="text-text-hi font-medium">{item.label}</span>
-                                  <button
-                                    type="button"
-                                    role="switch"
-                                    aria-checked={enabled}
-                                    aria-label={item.label}
-                                    disabled={savingFlagKey === item.key}
-                                    onClick={async () => {
-                                      setSavingFlagKey(item.key);
-                                      setFlagConfigStatus(null);
-                                      try {
-                                        const nextVal = !enabled;
-                                        await saveFeatureFlags({ [item.key]: nextVal });
-                                        setFlagConfigStatus({
-                                          type: 'success',
-                                          msg: `Flag ${item.key} berhasil ${nextVal ? 'diaktifkan' : 'dinonaktifkan'}.`,
-                                        });
-                                      } catch (err: any) {
-                                        setFlagConfigStatus({
-                                          type: 'error',
-                                          msg: err?.message || `Gagal memperbarui flag ${item.key}.`,
-                                        });
-                                      } finally {
-                                        setSavingFlagKey(null);
-                                      }
-                                    }}
-                                    className={`px-2.5 py-1 rounded-lg text-[10.5px] font-bold border transition-colors cursor-pointer disabled:opacity-60 ${
-                                      enabled
-                                        ? 'bg-neon-green/20 text-neon-green border-neon-green/45'
-                                        : blockedOffToOn
-                                        ? 'bg-neon-amber/10 text-neon-amber border-neon-amber/40'
-                                        : 'bg-bg-0 text-text-mid border-border-subtle hover:border-border-neon'
-                                    }`}
-                                  >
-                                    {savingFlagKey === item.key ? 'Menyimpan...' : enabled ? 'AKTIF' : 'NONAKTIF'}
-                                  </button>
-                                </label>
-                              );
-                            })}
-                          </div>
-                          {flagConfigStatus && (
-                            <p className={`p-2 rounded-lg text-[10.5px] font-mono border ${
-                              flagConfigStatus.type === 'success'
-                                ? 'bg-neon-green/10 border-neon-green/35 text-neon-green'
-                                : 'bg-neon-red/10 border-neon-red/35 text-neon-red'
-                            }`}>
-                              {flagConfigStatus.msg}
-                            </p>
-                          )}
-                        </div>
-                      </div>
+                        {backupActionStatus.message}
+                      </p>
                     )}
 
                     {/* Export Workbook Excel */}
@@ -976,7 +701,7 @@ export default function SettingsModals({
                           <div key={file.id} className="p-2.5 border border-border-subtle rounded-xl flex items-center justify-between text-[11px] hover:border-border-neon bg-bg-0/60">
                             <div className="space-y-0.5 max-w-[70%]">
                               <p className="font-semibold text-text-hi truncate font-mono" title={file.name}>{file.name}</p>
-                              <div className="flex items-center gap-1 text-[10.5px] text-text-low font-mono tabular-nums">
+                              <div className="flex items-center gap-1 text-[9.5px] text-text-low font-mono tabular-nums">
                                 <Calendar className="h-3 w-3" />
                                 <span>{new Date(file.createdTime).toLocaleString('id-ID')}</span>
                               </div>
@@ -1010,38 +735,25 @@ export default function SettingsModals({
                 Tutup
               </button>
             </div>
-      </Modal>
+          </div>
+        </div>
+      )}
 
       {/* PRE-RESTORE PREVIEW & EXECUTION DIALOG */}
-      <Modal
-        isOpen={Boolean(selectedSourceLabel)}
-        onClose={() => {
-          if (restoreProgress) return;
-          setSelectedSourceLabel(null);
-          setRawBackupObj(null);
-          setRestoreErrorReset();
-        }}
-        closeOnBackdrop={!restoreProgress}
-        id="restore-confirm-dialog"
-        titleId="restore-confirm-title"
-        zIndexClass="z-[60]"
-        maxWidthClass="max-w-2xl"
-        panelClassName="rounded-3xl p-6 space-y-4 text-left text-text-mid max-h-[92vh]"
-      >
+      {selectedSourceLabel && (
+        <div id="restore-confirm-dialog" className="fixed inset-0 bg-bg-0/80 backdrop-blur-md flex items-center justify-center p-4 z-[60] animate-fade-in text-text-mid">
+          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-2xl space-y-4 max-h-[92vh] overflow-y-auto">
             <div className="flex items-center justify-between border-b border-border-subtle pb-3">
               <div>
-                <h3 id="restore-confirm-title" className="text-text-hi font-heading font-bold uppercase tracking-wider text-sm">
+                <h3 className="text-text-hi font-heading font-bold uppercase tracking-wider text-sm">
                   Pratinjau &amp; Verifikasi Pemulihan Database
                 </h3>
                 <p className="text-[11px] font-mono text-text-low">{selectedSourceLabel}</p>
               </div>
               <button
-                type="button"
-                aria-label="Tutup dialog pemulihan"
-                title="Tutup"
                 disabled={!!restoreProgress}
                 onClick={() => { setSelectedSourceLabel(null); setRawBackupObj(null); setRestoreErrorReset(); }}
-                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer"
+                className="p-1.5 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi cursor-pointer"
               >
                 <X className="h-4 w-4" />
               </button>
@@ -1108,18 +820,6 @@ export default function SettingsModals({
                   </div>
                 </div>
 
-                {previewSummary.failedCollections.length > 0 && (
-                  <div className="p-3 rounded-xl bg-neon-amber/10 border border-neon-amber/40 text-neon-amber text-[11px] space-y-1">
-                    <div className="flex items-center gap-1.5 font-bold uppercase">
-                      <AlertTriangle className="h-4 w-4 shrink-0" />
-                      <span>Peringatan: Berkas ini adalah BACKUP PARSIAL</span>
-                    </div>
-                    <p className="font-mono text-[10px]">
-                      Koleksi yang gagal terbaca saat backup ({previewSummary.failedCollections.length}): {previewSummary.failedCollections.map((f) => `${f.collection} (${f.error})`).join('; ')}
-                    </p>
-                  </div>
-                )}
-
                 {/* Per-collection preview counts */}
                 <div className="max-h-40 overflow-y-auto rounded-xl border border-border-subtle bg-bg-0/60 p-2 grid grid-cols-2 sm:grid-cols-3 gap-1.5 text-[10.5px]">
                   {previewSummary.collections.map((c) => (
@@ -1139,7 +839,7 @@ export default function SettingsModals({
                         <input
                           type="radio"
                           checked={restoreMode === 'merge'}
-                          onChange={() => { setRestoreMode('merge'); setReplaceConfirmed(false); setDryRunReport(null); }}
+                          onChange={() => { setRestoreMode('merge'); setReplaceConfirmed(false); }}
                         />
                         Merge / Gabung (Aman)
                       </div>
@@ -1152,7 +852,7 @@ export default function SettingsModals({
                         <input
                           type="radio"
                           checked={restoreMode === 'replace'}
-                          onChange={() => { setRestoreMode('replace'); setDryRunReport(null); }}
+                          onChange={() => setRestoreMode('replace')}
                         />
                         Replace Penuh (Destruktif)
                       </div>
@@ -1179,61 +879,6 @@ export default function SettingsModals({
                   )}
                 </div>
 
-                {/* Simulasi Dry-Run Wajib */}
-                <div className="p-3 rounded-2xl border border-border-neon bg-bg-1/50 space-y-2.5">
-                  <div className="flex items-center justify-between gap-2 flex-wrap">
-                    <div>
-                      <p className="font-bold text-text-hi text-xs">Simulasi Pemulihan (Dry-Run Wajib)</p>
-                      <p className="text-[10px] text-text-low">
-                        Menghitung dokumen baru, ditimpa, dihapus, dan validasi Zod tanpa menulis ke database.
-                      </p>
-                    </div>
-                    <button
-                      id="run-dry-run-btn"
-                      type="button"
-                      disabled={isRunningDryRun || !!restoreProgress}
-                      onClick={handleRunDryRun}
-                      className="px-3.5 py-2 bg-neon-cyan/15 hover:bg-neon-cyan/25 border border-neon-cyan/45 text-neon-cyan rounded-xl font-bold text-[11px] cursor-pointer disabled:opacity-50"
-                    >
-                      {isRunningDryRun ? 'Menjalankan Simulasi...' : dryRunReport && dryRunReport.mode === restoreMode ? 'Ulangi Simulasi' : 'Jalankan Simulasi (Dry-Run)'}
-                    </button>
-                  </div>
-
-                  {dryRunReport && dryRunReport.mode === restoreMode && (
-                    <div className="space-y-2 pt-1">
-                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 font-mono text-[10.5px]">
-                        <div className="p-2 rounded-lg bg-bg-0/70 border border-border-subtle">Baru: <strong className="text-neon-green">{dryRunReport.totalNew}</strong></div>
-                        <div className="p-2 rounded-lg bg-bg-0/70 border border-border-subtle">Ditimpa: <strong className="text-neon-cyan">{dryRunReport.totalOverwritten}</strong></div>
-                        <div className="p-2 rounded-lg bg-bg-0/70 border border-border-subtle">Dihapus: <strong className="text-neon-amber">{dryRunReport.totalDeleted}</strong></div>
-                        <div className="p-2 rounded-lg bg-bg-0/70 border border-border-subtle">Dilewati: <strong className="text-text-hi">{dryRunReport.totalSkipped}</strong></div>
-                        <div className="p-2 rounded-lg bg-bg-0/70 border border-border-subtle">Gagal Zod: <strong className="text-neon-red">{dryRunReport.totalValidationFailed}</strong></div>
-                      </div>
-                      <div className="max-h-36 overflow-y-auto rounded-xl border border-border-subtle bg-bg-0/60 p-2 space-y-1 text-[10px] font-mono">
-                        {dryRunReport.collections
-                          .filter((c) => c.newDocs > 0 || c.overwrittenDocs > 0 || c.deletedDocs > 0 || c.skippedDocs > 0 || c.validationFailedDocs > 0)
-                          .map((c) => (
-                            <div key={c.collection} className="flex items-center justify-between px-2 py-1 rounded bg-bg-1/40">
-                              <span className="text-text-hi font-semibold">{c.collection}</span>
-                              <span className="text-text-mid tabular-nums">
-                                +{c.newDocs} baru · ~{c.overwrittenDocs} timpa · -{c.deletedDocs} hapus · {c.validationFailedDocs} gagal Zod
-                              </span>
-                            </div>
-                          ))}
-                      </div>
-                      {dryRunReport.errors.length > 0 && (
-                        <div className="max-h-24 overflow-y-auto p-2 rounded-lg bg-neon-amber/10 border border-neon-amber/35 text-[10px] font-mono text-neon-amber space-y-0.5">
-                          {dryRunReport.errors.slice(0, 15).map((e, i) => (
-                            <div key={i}>{e}</div>
-                          ))}
-                          {dryRunReport.errors.length > 15 && (
-                            <div>... dan {dryRunReport.errors.length - 15} catatan validasi lainnya</div>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
                 <div className="flex gap-3 pt-1">
                   <button
                     type="button"
@@ -1246,12 +891,7 @@ export default function SettingsModals({
                   <button
                     id="restore-submit-btn"
                     type="button"
-                    disabled={
-                      !!restoreProgress ||
-                      !dryRunReport ||
-                      dryRunReport.mode !== restoreMode ||
-                      (restoreMode === 'replace' && !replaceConfirmed)
-                    }
+                    disabled={!!restoreProgress || (restoreMode === 'replace' && !replaceConfirmed)}
                     onClick={handleExecuteRestore}
                     className={`${restoreMode === 'replace' ? 'neon-btn-danger' : 'neon-btn-primary'} flex-1 py-2.5 rounded-xl font-bold text-xs cursor-pointer disabled:opacity-50`}
                   >
@@ -1263,33 +903,22 @@ export default function SettingsModals({
 
             {restoreReport && (
               <div className="space-y-4 text-xs">
-                <div className={`p-4 rounded-2xl border space-y-2 ${restoreReport.failedCount === 0 && (restoreReport.validationFailedCount ?? 0) === 0 ? 'bg-neon-green/10 border-neon-green/35' : 'bg-neon-amber/10 border-neon-amber/35'}`}>
+                <div className={`p-4 rounded-2xl border space-y-2 ${restoreReport.failedCount === 0 ? 'bg-neon-green/10 border-neon-green/35' : 'bg-neon-amber/10 border-neon-amber/35'}`}>
                   <div className="flex items-center gap-2 font-bold text-text-hi">
                     <CheckCircle2 className="w-4 h-4 text-neon-green" />
                     Laporan Hasil Pemulihan ({restoreReport.mode.toUpperCase()})
                   </div>
                   <p className="text-[11px] text-text-mid">{restoreReport.atomicityNote}</p>
-                  <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 pt-1 font-mono text-[11px]">
+                  <div className="grid grid-cols-4 gap-2 pt-1 font-mono text-[11px]">
                     <div className="p-2 rounded bg-bg-0/60">Ditulis: <strong className="text-neon-green">{restoreReport.successCount}</strong></div>
                     <div className="p-2 rounded bg-bg-0/60">Dihapus: <strong className="text-neon-amber">{restoreReport.deletedCount}</strong></div>
                     <div className="p-2 rounded bg-bg-0/60">Gagal: <strong className="text-neon-red">{restoreReport.failedCount}</strong></div>
                     <div className="p-2 rounded bg-bg-0/60">Dilewati: <strong className="text-text-hi">{restoreReport.skippedCount}</strong></div>
-                    <div className="p-2 rounded bg-bg-0/60">Gagal Zod: <strong className="text-neon-amber">{restoreReport.validationFailedCount ?? 0}</strong></div>
                   </div>
                   {restoreReport.unprocessedCollections.length > 0 && (
                     <p className="text-[11px] text-neon-red font-mono">
                       Koleksi gagal/tidak lengkap: {restoreReport.unprocessedCollections.join(', ')}
                     </p>
-                  )}
-                  {restoreReport.errors.length > 0 && (
-                    <div className="max-h-28 overflow-y-auto p-2 rounded-lg bg-bg-0/60 border border-border-subtle text-[10px] font-mono text-neon-amber space-y-0.5">
-                      {restoreReport.errors.slice(0, 20).map((errMsg, idx) => (
-                        <div key={idx}>{errMsg}</div>
-                      ))}
-                      {restoreReport.errors.length > 20 && (
-                        <div>... dan {restoreReport.errors.length - 20} catatan lainnya</div>
-                      )}
-                    </div>
                   )}
                 </div>
                 <button
@@ -1301,31 +930,23 @@ export default function SettingsModals({
                 </button>
               </div>
             )}
-      </Modal>
+          </div>
+        </div>
+      )}
 
       {/* USER PROFILE MODAL */}
-      <Modal
-        isOpen={userModalOpen}
-        onClose={() => { if (!isSavingUser) setUserModalOpen(false); }}
-        closeOnBackdrop={!isSavingUser}
-        id="user-profile-modal"
-        titleId="user-profile-title"
-        zIndexClass="z-[55]"
-        maxWidthClass="max-w-md"
-        panelClassName="rounded-3xl p-6 shadow-2xl space-y-5 text-left text-text-mid"
-      >
+      {userModalOpen && (
+        <div id="user-profile-modal" className="fixed inset-0 bg-bg-0/75 backdrop-blur-md flex items-center justify-center p-4 z-55 animate-fade-in text-text-mid">
+          <div className="glass-panel border border-border-neon rounded-3xl p-6 w-full max-w-md shadow-2xl space-y-5 text-left animate-slide-up max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3.5 border-b border-border-subtle">
               <div className="flex items-center gap-2">
                 <User className="text-neon-cyan h-5 w-5" />
-                <h3 id="user-profile-title" className="text-sm font-bold uppercase tracking-wider text-text-hi font-heading">Kelola Kredensial Pengawas</h3>
+                <h3 className="text-sm font-bold uppercase tracking-wider text-text-hi font-heading">Kelola Kredensial Pengawas</h3>
               </div>
               <button
                 id="user-modal-close"
-                type="button"
-                aria-label="Tutup modal profil"
-                title="Tutup (Esc)"
                 onClick={() => setUserModalOpen(false)}
-                className="p-2 min-w-10 min-h-10 flex items-center justify-center hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi transition-colors cursor-pointer"
+                className="p-1.5 hover:bg-bg-2 rounded-lg text-text-low hover:text-text-hi transition-colors cursor-pointer"
               >
                 <X className="h-4.5 w-4.5" />
               </button>
@@ -1400,33 +1021,20 @@ export default function SettingsModals({
                   ) : rolesList.length === 0 ? (
                     <p className="text-[10px] text-text-low">Belum ada data akses lain.</p>
                   ) : (
-                    rolesList.map((item, idx) => {
-                      const isSelf = item.email.toLowerCase() === (auth.currentUser?.email || user?.email || '').toLowerCase();
-                      const isBreakGlassTarget = isBreakGlassEmail(item.email);
-                      const displayRole = isBreakGlassTarget ? 'Admin' : item.role;
-                      const canEditTarget = !isSelf && !isBreakGlassTarget && (isStrictAdminUser || (MANAGER_ASSIGNABLE_ROLES as readonly string[]).includes(displayRole));
-                      const hasRoleInAssignable = (assignableRoles as readonly string[]).includes(displayRole);
-                      return (
+                    rolesList.map((item, idx) => (
                       <div key={idx} className="flex items-center justify-between p-2 bg-bg-0/60 border border-border-subtle rounded-xl">
-                        <span className="text-[10px] font-mono text-text-mid">
-                          {item.email}{isSelf ? ' (Anda)' : isBreakGlassTarget ? ' (Admin Darurat)' : ''}
-                        </span>
+                        <span className="text-[10px] font-mono text-text-mid">{item.email}</span>
                         <select
-                          disabled={!canEditTarget}
-                          className="text-[10px] font-bold uppercase px-2 py-1 disabled:opacity-50 disabled:cursor-not-allowed"
-                          value={displayRole}
+                          className="text-[10px] font-bold uppercase px-2 py-1"
+                          value={item.role}
                           onChange={(e) => handleRoleChange(item.email, e.target.value)}
                         >
-                          {!hasRoleInAssignable && (
-                            <option value={displayRole} disabled>{displayRole}</option>
-                          )}
-                          {assignableRoles.map((r) => (
+                          {ROLES.map((r) => (
                             <option key={r} value={r}>{r}</option>
                           ))}
                         </select>
                       </div>
-                      );
-                    })
+                    ))
                   )}
                 </div>
               </div>
@@ -1474,7 +1082,9 @@ export default function SettingsModals({
                 </button>
               </div>
             </div>
-      </Modal>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

@@ -6,13 +6,12 @@
 import { 
   collection, 
   doc, 
-  getDoc,
   setDoc, 
+  updateDoc, 
   onSnapshot, 
   query, 
   orderBy, 
-  serverTimestamp,
-  writeBatch
+  serverTimestamp 
 } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../utils/firebaseAuth';
 import { WqLocation } from '../types';
@@ -75,7 +74,7 @@ export const wqLocationService = {
           }
         }
 
-        const docs = snapshot.docs.map((docSnap) => ({ ...docSnap.data(), id: docSnap.id }) as WqLocation);
+        const docs = snapshot.docs.map((docSnap) => docSnap.data() as WqLocation);
         setOfflineCache('wq_locations', docs);
         callback(docs);
       },
@@ -86,19 +85,13 @@ export const wqLocationService = {
   },
 
   add: async (item: Omit<WqLocation, 'id'>): Promise<WqLocation> => {
-    const cleanCode = item.code.trim().toUpperCase();
-    const safeIdPart = cleanCode.replace(/[^A-Z0-9_-]/g, '-').replace(/-+/g, '-');
-    let id = `WQL-${safeIdPart}`;
-    const existingSnap = await getDoc(doc(db, 'wq_locations', id));
-    if (existingSnap.exists()) {
-      id = `WQL-${safeIdPart}-${crypto.randomUUID().slice(0, 6).toUpperCase()}`;
-    }
+    const id = `WQL-${item.code.trim().toUpperCase()}`;
     const userEmail = auth.currentUser?.email || 'unknown';
 
     const newLocation: WqLocation = {
       ...item,
       id,
-      code: cleanCode,
+      code: item.code.trim().toUpperCase(),
       name: item.name.trim(),
       defaultSource: item.defaultSource.trim(),
       docSuffix: item.docSuffix?.trim() || '',
@@ -120,15 +113,14 @@ export const wqLocationService = {
     }
 
     try {
-      const batch = writeBatch(db);
-      batch.set(doc(db, 'wq_locations', id), newLocation);
-      auditService.addToBatch(batch, {
+      await setDoc(doc(db, 'wq_locations', id), newLocation);
+
+      await auditService.createLog({
         collection: 'wq_locations',
         recordId: id,
         action: 'insert',
         details: `Menambah master titik sampling kualitas air ${newLocation.name} (${newLocation.code})`,
       });
-      await batch.commit();
 
       triggerToast(`Titik sampling ${newLocation.code} berhasil ditambahkan`, 'success');
       return newLocation;
@@ -142,50 +134,23 @@ export const wqLocationService = {
     const userEmail = auth.currentUser?.email || 'unknown';
     const docRef = doc(db, 'wq_locations', id);
 
-    const normalizedUpdates: Partial<WqLocation> = { ...updates };
-    if (typeof normalizedUpdates.code === 'string') {
-      normalizedUpdates.code = normalizedUpdates.code.trim().toUpperCase();
-    }
-    if (typeof normalizedUpdates.name === 'string') {
-      normalizedUpdates.name = normalizedUpdates.name.trim();
-    }
-    if (typeof normalizedUpdates.defaultSource === 'string') {
-      normalizedUpdates.defaultSource = normalizedUpdates.defaultSource.trim();
-    }
-    if (typeof normalizedUpdates.docSuffix === 'string') {
-      normalizedUpdates.docSuffix = normalizedUpdates.docSuffix.trim();
-    }
-
-    const partialParse = WqLocationSchema.partial().safeParse(normalizedUpdates);
-    if (!partialParse.success) {
-      const fieldErrors = partialParse.error.flatten().fieldErrors;
-      const errorMsg = Object.entries(fieldErrors)
-        .map(([field, msgs]) => `${field}: ${(msgs as string[]).join(', ')}`)
-        .join('; ');
-      throw new Error(`Validasi Master Lokasi gagal - ${errorMsg}`);
-    }
-
     const updatePayload = {
-      ...normalizedUpdates,
+      ...updates,
       updatedAt: serverTimestamp(),
       updatedBy: userEmail,
     };
 
     try {
-      const batch = writeBatch(db);
-      batch.update(docRef, updatePayload);
-      auditService.addToBatch(batch, {
+      await updateDoc(docRef, updatePayload);
+
+      await auditService.createLog({
         collection: 'wq_locations',
         recordId: id,
         action: 'update',
-        details: `Memperbarui master titik sampling ${id}: ${JSON.stringify(normalizedUpdates)}`,
+        details: `Memperbarui master titik sampling ${id}: ${JSON.stringify(updates)}`,
       });
-      await batch.commit();
 
-      triggerToast(
-        `Titik sampling ${normalizedUpdates.code || id} berhasil diperbarui`,
-        'success'
-      );
+      triggerToast(`Titik sampling ${id} berhasil diperbarui`, 'success');
     } catch (err: any) {
       handleFirestoreError(err, OperationType.UPDATE, 'wq_locations');
       throw err;

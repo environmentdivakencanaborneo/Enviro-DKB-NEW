@@ -18,7 +18,6 @@ import { capaService, externalSupervisionService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
 import { triggerToast } from '../utils/errorHandler';
-import { isValidCalendarDate } from '../utils/validation';
 import {
   ClipboardCheck,
   Plus,
@@ -75,7 +74,6 @@ export default function ExternalSupervisionView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<ExternalSupervisionData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [formError, setFormError] = useState<string | null>(null);
 
   const [inspectionDate, setInspectionDate] = useState(todayLocalISO());
   const [agency, setAgency] = useState<SupervisionAgency>('DLH Provinsi/Kab');
@@ -110,7 +108,6 @@ export default function ExternalSupervisionView({
     setPic('');
     setEvidenceUrl('');
     setNotes('');
-    setFormError(null);
   };
 
   const openCreate = () => {
@@ -134,42 +131,12 @@ export default function ExternalSupervisionView({
     setPic(item.pic);
     setEvidenceUrl(item.evidenceUrl || '');
     setNotes(item.notes || '');
-    setFormError(null);
     setShowModal(true);
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Catatan Pengawasan Eksternal');
-    if (isSaving) return;
-    setFormError(null);
-
-    if (!isValidCalendarDate(inspectionDate)) {
-      setFormError('Tanggal kunjungan pengawasan tidak valid.');
-      return;
-    }
-    if (!isValidCalendarDate(followUpDeadline)) {
-      setFormError('Tanggal tenggat tindak lanjut tidak valid.');
-      return;
-    }
-    if (officialDocNo.trim().length < 2 || inspectionScope.trim().length < 2) {
-      setFormError('Nomor Berita Acara/Surat dan ruang lingkup pengawasan minimal 2 karakter.');
-      return;
-    }
-    if (findingsSummary.trim().length < 3) {
-      setFormError('Ringkasan temuan wajib diisi minimal 3 karakter.');
-      return;
-    }
-    if (pic.trim().length < 2) {
-      setFormError('Nama PIC tindak lanjut wajib diisi minimal 2 karakter.');
-      return;
-    }
-    const cleanEvidenceUrl = evidenceUrl.trim();
-    if (cleanEvidenceUrl && !/^https?:\/\//i.test(cleanEvidenceUrl)) {
-      setFormError('URL dokumen/bukti harus diawali http:// atau https://.');
-      return;
-    }
-
     try {
       setIsSaving(true);
       const payload: Omit<ExternalSupervisionData, 'id'> = {
@@ -183,7 +150,7 @@ export default function ExternalSupervisionView({
         resolutionStatus,
         linkedCapaId: linkedCapaId.trim() || undefined,
         pic: pic.trim(),
-        evidenceUrl: cleanEvidenceUrl || undefined,
+        evidenceUrl: evidenceUrl.trim() || undefined,
         notes: notes.trim() || undefined,
       };
       if (editingId) {
@@ -196,9 +163,7 @@ export default function ExternalSupervisionView({
       setShowModal(false);
       resetForm();
     } catch (err: any) {
-      const msg = err?.message || 'Gagal menyimpan catatan pengawasan eksternal.';
-      setFormError(msg);
-      triggerToast(msg, 'error');
+      triggerToast(err?.message || 'Gagal menyimpan catatan pengawasan eksternal.', 'error');
     } finally {
       setIsSaving(false);
     }
@@ -206,7 +171,6 @@ export default function ExternalSupervisionView({
 
   const handleCreateLinkedCapa = async (item: ExternalSupervisionData) => {
     if (!canEdit) return onUnauthorizedAction('Buat CAPA dari Pengawasan Eksternal');
-    if (isSaving) return;
     if (item.linkedCapaId) {
       onOpenFindings?.();
       return;
@@ -246,7 +210,6 @@ export default function ExternalSupervisionView({
   const handleDelete = async () => {
     if (!deleteTarget) return;
     if (!canDelete) return onUnauthorizedAction('Hapus Pengawasan Eksternal');
-    if (isSaving) return;
     try {
       setIsSaving(true);
       await externalSupervisionService.delete(deleteTarget.id);
@@ -519,11 +482,6 @@ export default function ExternalSupervisionView({
                 </button>
               </div>
               <form onSubmit={handleSubmit} className="p-6 overflow-y-auto space-y-4">
-                {formError && (
-                  <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                    {formError}
-                  </div>
-                )}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[11px] font-bold text-text-mid uppercase mb-1">Tanggal Kunjungan *</label>
@@ -608,8 +566,8 @@ export default function ExternalSupervisionView({
                 Berita Acara <strong className="text-text-hi">{deleteTarget.officialDocNo}</strong> ({deleteTarget.agency}) akan dihapus dari sistem.
               </p>
               <div className="flex justify-end gap-2">
-                <button type="button" disabled={isSaving} onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl cursor-pointer transition-colors disabled:opacity-50">Batal</button>
-                <button type="button" disabled={isSaving} onClick={handleDelete} className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer disabled:opacity-50">
+                <button type="button" onClick={() => setDeleteTarget(null)} className="px-4 py-2 text-xs text-text-mid hover:text-text-hi hover:bg-bg-2 rounded-xl cursor-pointer transition-colors">Batal</button>
+                <button type="button" disabled={isSaving} onClick={handleDelete} className="px-4 py-2 neon-btn-danger text-xs rounded-xl cursor-pointer">
                   {isSaving ? 'Menghapus...' : 'Ya, Hapus'}
                 </button>
               </div>

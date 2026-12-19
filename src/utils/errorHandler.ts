@@ -68,19 +68,7 @@ export function handleGlobalError(error: unknown, contextDesc?: string): string 
     } else if (msg.includes('auth/cannot-show-popup-request')) {
       userFriendlyMsg = 'Gagal menampilkan jendela login Google. Mohon periksa pemblokir pop-up browser Anda.';
     }
-    // 6. Pengecekan Error Firebase Storage
-    else if (
-      msg.includes('storage/unknown') ||
-      msg.includes('storage/bucket-not-found') ||
-      msg.includes('storage/retry-limit-exceeded')
-    ) {
-      userFriendlyMsg = 'Layanan Cloud Storage belum aktif atau gagal merespons. Periksa aktivasi Firebase Storage / CORS atau simpan tanpa foto.';
-    } else if (msg.includes('storage/unauthorized')) {
-      userFriendlyMsg = 'Unggah berkas ditolak oleh aturan keamanan Firebase Storage. Pastikan akun berwenang atau aturan Storage sudah dideploy.';
-    } else if (msg.includes('storage/canceled')) {
-      userFriendlyMsg = 'Proses unggah berkas ke Cloud Storage dibatalkan.';
-    }
-    // 7. Fallback dengan konteks operasi
+    // 6. Fallback dengan konteks operasi
     else if (contextDesc) {
       userFriendlyMsg = `${contextDesc} gagal diproses. ${msg}`;
     } else {

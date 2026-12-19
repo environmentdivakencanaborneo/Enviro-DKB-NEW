@@ -14,7 +14,6 @@ export interface MigrationReport {
   standardsUpdated: number;
   usersNormalized: number;
   ghgBackfilled: number;
-  verifyBackfilled: number;
   notes: string[];
 }
 
@@ -31,7 +30,6 @@ export async function runSafeDataMigrations(): Promise<MigrationReport> {
     standardsUpdated: 0,
     usersNormalized: 0,
     ghgBackfilled: 0,
-    verifyBackfilled: 0,
     notes: [],
   };
   const actor = auth.currentUser?.email || 'migration';
@@ -116,30 +114,12 @@ export async function runSafeDataMigrations(): Promise<MigrationReport> {
     report.notes.push(`Lewati migrasi GRK: ${err?.message || 'error'}`);
   }
 
-  // 4. Backfill reportId pada dokumen evidence_verify lama yang terikat ke evidence_reports
-  try {
-    const reportsSnap = await getDocs(collection(db, 'evidence_reports'));
-    for (const rDoc of reportsSnap.docs) {
-      const rData = rDoc.data() as { id?: string; documentNo?: string; verifyToken?: string };
-      if (!rData.verifyToken) continue;
-      const vRef = doc(db, 'evidence_verify', rData.verifyToken);
-      const { getDoc: getFirestoreDoc } = await import('firebase/firestore');
-      const vSnap = await getFirestoreDoc(vRef);
-      if (vSnap.exists() && !vSnap.data()?.reportId) {
-        await updateDoc(vRef, { reportId: rData.id || rDoc.id });
-        report.verifyBackfilled++;
-      }
-    }
-  } catch (err: any) {
-    report.notes.push(`Lewati backfill reportId evidence_verify: ${err?.message || 'error'}`);
-  }
-
   await auditService.createLog({
     collection: 'app_meta',
     recordId: 'safe-migration-v3.1',
     module: 'admin_migration',
     action: 'update',
-    details: `Migrasi data aman selesai: +${report.standardsSeeded} standar, ~${report.standardsUpdated} standar diperbarui, ${report.usersNormalized} user diselaraskan, ${report.ghgBackfilled} GRK ditandai, ${report.verifyBackfilled} verifikasi QR ditautkan.`,
+    details: `Migrasi data aman selesai: +${report.standardsSeeded} standar, ~${report.standardsUpdated} standar diperbarui, ${report.usersNormalized} user diselaraskan, ${report.ghgBackfilled} GRK ditandai.`,
   }).catch(() => {});
 
   return report;

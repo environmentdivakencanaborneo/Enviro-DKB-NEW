@@ -17,8 +17,6 @@ import {
 import { IadlRiskData } from '../types';
 import { iadlRiskService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
-import { handleGlobalError } from '../utils/errorHandler';
-import { isValidCalendarDate } from '../utils/validation';
 import {
   ResponsiveContainer,
   BarChart,
@@ -60,7 +58,6 @@ export default function IadlRiskView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<IadlRiskData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [code, setCode] = useState('IADL-001');
@@ -128,34 +125,11 @@ export default function IadlRiskView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Register IADL');
-    if (isSaving) return;
-    setErrorMsg(null);
-
-    const sev = Number(severityScore);
-    const lik = Number(likelihoodScore);
-    if (code.trim().length < 2) {
-      setErrorMsg('Kode IADL wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (activity.trim().length < 2 || aspect.trim().length < 2 || impact.trim().length < 2) {
-      setErrorMsg('Aktivitas, aspek lingkungan, dan dampak lingkungan masing-masing minimal 2 karakter.');
-      return;
-    }
-    if (!Number.isInteger(sev) || sev < 1 || sev > 5 || !Number.isInteger(lik) || lik < 1 || lik > 5) {
-      setErrorMsg('Skor Keparahan (S) dan Kemungkinan (L) harus bilangan bulat antara 1 hingga 5.');
-      return;
-    }
-    if (controlMeasure.trim().length < 2 || legalRef.trim().length < 2 || pic.trim().length < 2) {
-      setErrorMsg('Pengendalian risiko, referensi regulasi, dan PIC wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (targetDate.trim() && !isValidCalendarDate(targetDate.trim())) {
-      setErrorMsg('Tanggal target selesai tidak valid.');
-      return;
-    }
-
     setIsSaving(true);
+    setErrorMsg(null);
     try {
+      const sev = Number(severityScore);
+      const lik = Number(likelihoodScore);
       const score = sev * lik;
       const payload: Omit<IadlRiskData, 'id'> = {
         code: code.trim(),
@@ -171,7 +145,7 @@ export default function IadlRiskView({
         legalRef: legalRef.trim(),
         pic: pic.trim(),
         status,
-        targetDate: targetDate.trim() || undefined,
+        targetDate: targetDate || undefined,
       };
       if (editingId) {
         await iadlRiskService.update(editingId, payload);
@@ -540,35 +514,8 @@ export default function IadlRiskView({
               <h3 className="text-sm font-bold text-text-hi font-heading">Hapus Register IADL?</h3>
               <p className="text-xs text-text-mid">Hapus aspek <strong className="text-text-hi">{deleteTarget.code}</strong> ({deleteTarget.activity})?</p>
               <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={() => setDeleteTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-border-subtle text-xs font-semibold text-text-mid hover:text-text-hi hover:bg-bg-2 cursor-pointer transition-colors disabled:opacity-50"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  disabled={isDeleting}
-                  onClick={async () => {
-                    if (!canDelete) return onUnauthorizedAction('Hapus Register IADL');
-                    if (isDeleting) return;
-                    setIsDeleting(true);
-                    try {
-                      await iadlRiskService.delete(deleteTarget.id);
-                      setDeleteTarget(null);
-                    } catch (err) {
-                      handleGlobalError(err, 'Hapus Register IADL');
-                      setDeleteTarget(null);
-                    } finally {
-                      setIsDeleting(false);
-                    }
-                  }}
-                  className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer disabled:opacity-50"
-                >
-                  {isDeleting ? 'Menghapus...' : 'Hapus'}
-                </button>
+                <button onClick={() => setDeleteTarget(null)} className="px-4 py-2 rounded-xl border border-border-subtle text-xs font-semibold text-text-mid hover:text-text-hi hover:bg-bg-2 cursor-pointer transition-colors">Batal</button>
+                <button onClick={async () => { await iadlRiskService.delete(deleteTarget.id); setDeleteTarget(null); }} className="px-4 py-2 rounded-xl neon-btn-danger text-xs cursor-pointer">Hapus</button>
               </div>
             </div>
           </div>

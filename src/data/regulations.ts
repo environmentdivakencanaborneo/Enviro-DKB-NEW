@@ -21,7 +21,7 @@ export interface RegulationParam {
   name: string;
   unit: string;
   limit: string;
-  numericLimit?: number | null;
+  numericLimit: number;
   comparison: 'max' | 'min' | 'range';
   minLimit?: number;
 }
@@ -41,15 +41,15 @@ export const INDONESIAN_REGULATIONS: EnvironmentalRegulation[] = [
     title: 'PP No. 22 Tahun 2021 (Lampiran VI, VII, IX)',
     category: 'Air Permukaan, Udara Ambien & Limbah B3',
     description:
-      'Penyelenggaraan Perlindungan dan Pengelolaan Lingkungan Hidup. Lampiran VI mengatur Baku Mutu Air Nasional (Kelas I–IV); Lampiran VII mengatur Baku Mutu Udara Ambien; Lampiran IX mengatur Daftar Limbah B3. Parameter Besi Terlarut & Mangan Terlarut pada Kelas II bersifat informatif / perlu verifikasi teknis izin badan air penerima sebelum dipakai sebagai pelanggaran.',
+      'Penyelenggaraan Perlindungan dan Pengelolaan Lingkungan Hidup. Lampiran VI mengatur Baku Mutu Air Nasional (Kelas I–IV); Lampiran VII mengatur Baku Mutu Udara Ambien; Lampiran IX mengatur Daftar Limbah B3. Parameter Besi Terlarut (0,3 mg/L) & Mangan Terlarut (0,1 mg/L) pada Kelas II bersifat informatif / perlu verifikasi teknis izin badan air penerima sebelum dipakai sebagai pelanggaran.',
     parameters: [
       { name: 'pH', unit: '', limit: '6.0 - 9.0', numericLimit: 9.0, comparison: 'range', minLimit: 6.0 },
       { name: 'TSS', unit: 'mg/L', limit: 'Maks 50', numericLimit: 50, comparison: 'max' },
       { name: 'DO', unit: 'mg/L', limit: 'Min 4', numericLimit: 4, comparison: 'min' },
       { name: 'BOD', unit: 'mg/L', limit: 'Maks 3', numericLimit: 3, comparison: 'max' },
       { name: 'COD', unit: 'mg/L', limit: 'Maks 25', numericLimit: 25, comparison: 'max' },
-      { name: 'Besi Terlarut (Perlu verifikasi)', unit: 'mg/L', limit: 'Perlu verifikasi', comparison: 'max' },
-      { name: 'Mangan Terlarut (Perlu verifikasi)', unit: 'mg/L', limit: 'Perlu verifikasi', comparison: 'max' },
+      { name: 'Besi Terlarut (Perlu verifikasi)', unit: 'mg/L', limit: '0.3 (Perlu verifikasi)', numericLimit: 0.3, comparison: 'max' },
+      { name: 'Mangan Terlarut (Perlu verifikasi)', unit: 'mg/L', limit: '0.1 (Perlu verifikasi)', numericLimit: 0.1, comparison: 'max' },
     ],
   },
   {
@@ -61,10 +61,10 @@ export const INDONESIAN_REGULATIONS: EnvironmentalRegulation[] = [
     parameters: [
       { name: 'pH', unit: '-', limit: '6.0 - 9.0', numericLimit: 9.0, comparison: 'range', minLimit: 6.0 },
       { name: 'TSS (< 26 Mar 2025)', unit: 'mg/L', limit: 'Maks 300 (Historis 2021)', numericLimit: 300, comparison: 'max' },
-      { name: 'TSS (>= 26 Mar 2025)', unit: 'mg/L', limit: 'Perlu Verifikasi (SK 600.4/865/B.III.2/DLH/2025)', comparison: 'max' },
+      { name: 'TSS (>= 26 Mar 2025)', unit: 'mg/L', limit: 'Perlu Verifikasi (SK 600.4/865/B.III.2/DLH/2025)', numericLimit: 0, comparison: 'max' },
       { name: 'Besi (Fe)', unit: 'mg/L', limit: 'Maks 7.0', numericLimit: 7.0, comparison: 'max' },
       { name: 'Mangan (Mn)', unit: 'mg/L', limit: 'Maks 4.0', numericLimit: 4.0, comparison: 'max' },
-      { name: 'Debit', unit: 'm³/s', limit: 'Pantau (Monitoring)', comparison: 'max' },
+      { name: 'Debit', unit: 'm³/s', limit: 'Pantau (Monitoring)', numericLimit: 999999, comparison: 'max' },
     ],
   },
   {

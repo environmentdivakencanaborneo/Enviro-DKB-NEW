@@ -9,7 +9,7 @@ interface Props {
   plans: ReclamationPlan[];
   initialData?: NurseryStockOut | null;
   onClose: () => void;
-  onSubmit: (data: Omit<NurseryStockOut, 'id' | 'createdAt' | 'createdBy'>) => void | Promise<void>;
+  onSubmit: (data: Omit<NurseryStockOut, 'id' | 'createdAt' | 'createdBy'>) => void;
 }
 
 export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, initialData, onClose, onSubmit }: Props) {
@@ -28,7 +28,6 @@ export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, i
   });
   
   const [errorMsg, setErrorMsg] = useState('');
-  const [isSubmitting, setIsSubmitting] = useState(false);
 
   const selectedNursery = nursery.find(n => n.id === formData.jenisBibitId);
   
@@ -36,32 +35,18 @@ export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, i
   const stokKeluar = nurseryStockOut.filter(out => out.jenisBibitId === formData.jenisBibitId && out.id !== initialData?.id).reduce((sum, out) => sum + out.jumlahKeluar, 0);
   const stokTersedia = stokMasuk - stokKeluar;
   
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isSubmitting) return;
-    if (!selectedNursery) {
-      setErrorMsg("Jenis bibit wajib dipilih.");
-      return;
-    }
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(formData.tanggal)) {
-      setErrorMsg("Format tanggal keluar harus YYYY-MM-DD.");
-      return;
-    }
-
-    if (!formData.tujuan.trim()) {
-      setErrorMsg("Tujuan penanaman wajib diisi.");
-      return;
-    }
+    if (!selectedNursery) return;
     
     if (!formData.lokasiPenanaman.trim()) {
       setErrorMsg("Lokasi Penanaman wajib diisi.");
       return;
     }
 
-    const qty = Number(formData.jumlahKeluar);
-    if (!Number.isInteger(qty) || qty <= 0) {
-      setErrorMsg("Jumlah keluar harus bilangan bulat lebih dari 0.");
+    const qty = parseInt(formData.jumlahKeluar);
+    if (isNaN(qty) || qty <= 0) {
+      setErrorMsg("Jumlah keluar harus lebih dari 0.");
       return;
     }
     
@@ -69,42 +54,22 @@ export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, i
       setErrorMsg("Jumlah Bibit Keluar melebihi stok tersedia.");
       return;
     }
-
-    const luasNum = formData.luasReklamasi.trim() === '' ? 0 : Number(formData.luasReklamasi);
-    if (!Number.isFinite(luasNum) || luasNum < 0) {
-      setErrorMsg("Luas reklamasi tidak boleh negatif.");
-      return;
-    }
-
-    if (!formData.penanggungJawab.trim() || formData.penanggungJawab.trim().length < 2) {
-      setErrorMsg("Penanggung jawab wajib diisi (minimal 2 karakter).");
-      return;
-    }
     
-    try {
-      setErrorMsg('');
-      setIsSubmitting(true);
-      await onSubmit({
-        tanggal: formData.tanggal,
-        jenisBibitId: selectedNursery.id,
-        namaBibit: selectedNursery.plantType,
-        species: selectedNursery.plantType,
-        jumlahKeluar: qty,
-        satuan: formData.satuan.trim() || 'Batang',
-        jenisTransaksi: formData.jenisTransaksi as any,
-        kapling: formData.kapling || undefined,
-        tujuan: formData.tujuan.trim(),
-        lokasiPenanaman: formData.lokasiPenanaman.trim(),
-        luasReklamasi: luasNum,
-        penanggungJawab: formData.penanggungJawab.trim(),
-        keterangan: formData.keterangan.trim()
-      });
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Gagal menyimpan transaksi bibit keluar.';
-      setErrorMsg(msg);
-    } finally {
-      setIsSubmitting(false);
-    }
+    onSubmit({
+      tanggal: formData.tanggal,
+      jenisBibitId: selectedNursery.id,
+      namaBibit: selectedNursery.plantType,
+      species: selectedNursery.plantType,
+      jumlahKeluar: qty,
+      satuan: formData.satuan,
+      jenisTransaksi: formData.jenisTransaksi as any,
+      kapling: formData.kapling || undefined,
+      tujuan: formData.tujuan,
+      lokasiPenanaman: formData.lokasiPenanaman.trim(),
+      luasReklamasi: parseFloat(formData.luasReklamasi) || 0,
+      penanggungJawab: formData.penanggungJawab,
+      keterangan: formData.keterangan
+    });
   };
 
   return (
@@ -271,19 +236,17 @@ export default function NurseryStockOutForm({ nursery, nurseryStockOut, plans, i
       <div className="flex justify-end gap-2 mt-4 pt-4 border-t border-border-subtle">
         <button
           type="button"
-          disabled={isSubmitting}
           onClick={onClose}
-          className="px-4 py-2 rounded-xl text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 border border-border-subtle transition-colors cursor-pointer disabled:opacity-50"
+          className="px-4 py-2 rounded-xl text-xs font-bold text-text-mid hover:text-text-hi hover:bg-bg-2 border border-border-subtle transition-colors cursor-pointer"
         >
           Batal
         </button>
         <button
           type="submit"
-          disabled={isSubmitting}
-          className="neon-btn-primary flex items-center gap-2 px-4 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
+          className="neon-btn-primary flex items-center gap-2 px-4 py-2 rounded-xl text-xs cursor-pointer"
         >
           <FileCheck2 size={14} />
-          {isSubmitting ? 'Menyimpan...' : 'Simpan Transaksi'}
+          Simpan Transaksi
         </button>
       </div>
     </form>

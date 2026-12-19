@@ -9,8 +9,6 @@ import { AmdTreatmentData } from '../types';
 import { amdTreatmentService } from '../services/dbService';
 import { exportToExcel } from '../services/exportService';
 import { todayLocalISO } from '../utils/dateUtils';
-import { isValidCalendarDate } from '../utils/validation';
-import { handleGlobalError } from '../utils/errorHandler';
 import StatusBadge from './StatusBadge';
 import TableSkeleton from './TableSkeleton';
 import EmptyState from './EmptyState';
@@ -45,9 +43,6 @@ interface AmdTreatmentViewProps {
   canEdit: boolean;
   canDelete: boolean;
   onUnauthorizedAction: (action: string) => void;
-  hasMoreOlder?: boolean;
-  isLoadingOlder?: boolean;
-  onLoadOlder?: () => void;
 }
 
 export default function AmdTreatmentView({
@@ -56,9 +51,6 @@ export default function AmdTreatmentView({
   canEdit,
   canDelete,
   onUnauthorizedAction,
-  hasMoreOlder = true,
-  isLoadingOlder = false,
-  onLoadOlder,
 }: AmdTreatmentViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Memenuhi' | 'Warning' | 'Tidak Memenuhi'>('ALL');
@@ -66,7 +58,6 @@ export default function AmdTreatmentView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AmdTreatmentData | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const [date, setDate] = useState(todayLocalISO());
@@ -136,62 +127,22 @@ export default function AmdTreatmentView({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canEdit) return onUnauthorizedAction('Simpan Data Treatment AAT');
-    if (isSaving) return;
-    setErrorMsg(null);
-
-    if (!isValidCalendarDate(date)) {
-      setErrorMsg('Tanggal treatment tidak valid.');
-      return;
-    }
-    if (location.trim().length < 2) {
-      setErrorMsg('Lokasi pond/pit wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (treatmentZone.trim().length < 2) {
-      setErrorMsg('Zona treatment wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (officer.trim().length < 2) {
-      setErrorMsg('Nama petugas wajib diisi minimal 2 karakter.');
-      return;
-    }
-    const phIn = Number(inflowPh);
-    const phOut = Number(outflowPh);
-    const debIn = Number(inflowDebitM3s);
-    const debOut = Number(outflowDebitM3s);
-    const limeVal = Number(limeKg);
-    const alumVal = Number(alumKg);
-    const stockVal = Number(activeLimeStockKg || 0);
-    if (!Number.isFinite(phIn) || phIn < 0 || phIn > 14 || !Number.isFinite(phOut) || phOut < 0 || phOut > 14) {
-      setErrorMsg('Nilai pH inflow dan outflow harus berada pada rentang 0 – 14.');
-      return;
-    }
-    if (
-      !Number.isFinite(debIn) || debIn < 0 ||
-      !Number.isFinite(debOut) || debOut < 0 ||
-      !Number.isFinite(limeVal) || limeVal < 0 ||
-      !Number.isFinite(alumVal) || alumVal < 0 ||
-      !Number.isFinite(stockVal) || stockVal < 0
-    ) {
-      setErrorMsg('Debit dan dosis/stok bahan kimia tidak boleh bernilai negatif atau tidak valid.');
-      return;
-    }
-
     setIsSaving(true);
+    setErrorMsg(null);
     try {
       const payload: Omit<AmdTreatmentData, 'id'> = {
         date,
         location: location.trim(),
         treatmentZone: treatmentZone.trim(),
         treatmentMethod,
-        inflowPh: phIn,
-        outflowPh: phOut,
-        inflowDebitM3s: debIn,
-        outflowDebitM3s: debOut,
-        limeKg: limeVal,
-        alumKg: alumVal,
-        activeLimeStockKg: stockVal,
-        complianceStatus: evaluateAmdStatus(phOut),
+        inflowPh: Number(inflowPh),
+        outflowPh: Number(outflowPh),
+        inflowDebitM3s: Number(inflowDebitM3s),
+        outflowDebitM3s: Number(outflowDebitM3s),
+        limeKg: Number(limeKg),
+        alumKg: Number(alumKg),
+        activeLimeStockKg: Number(activeLimeStockKg) || 0,
+        complianceStatus: evaluateAmdStatus(Number(outflowPh)),
         officer: officer.trim(),
         notes: notes.trim() || undefined,
       };
@@ -515,21 +466,6 @@ export default function AmdTreatmentView({
             </table>
           )}
         </div>
-        {onLoadOlder && hasMoreOlder && (
-          <div className="px-5 py-3 border-t border-border-subtle bg-bg-1/40 flex flex-wrap items-center justify-between gap-3">
-            <span className="text-[11px] text-text-low">
-              Tampilan awal memuat 12 bulan terakhir. Muat data historis sebelum periode tersebut jika diperlukan.
-            </span>
-            <button
-              type="button"
-              disabled={isLoadingOlder}
-              onClick={onLoadOlder}
-              className="px-3.5 py-1.5 rounded-xl bg-bg-2 hover:bg-bg-1 border border-border-neon text-xs font-semibold text-neon-cyan cursor-pointer disabled:opacity-50"
-            >
-              {isLoadingOlder ? 'Memuat...' : 'Muat Data Sebelumnya (> 12 Bulan)'}
-            </button>
-          </div>
-        )}
       </div>
 
       {/* Form Modal */}
@@ -635,9 +571,8 @@ export default function AmdTreatmentView({
                   <div className="flex gap-2">
                     <button
                       type="button"
-                      disabled={isSaving}
                       onClick={() => setShowModal(false)}
-                      className="px-4 py-2 rounded-xl border border-border-neon text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50"
+                      className="px-4 py-2 rounded-xl border border-border-neon text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
                     >
                       Batal
                     </button>
@@ -668,31 +603,20 @@ export default function AmdTreatmentView({
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  disabled={isDeleting}
                   onClick={() => setDeleteTarget(null)}
-                  className="px-4 py-2 rounded-xl border border-border-neon text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer disabled:opacity-50"
+                  className="px-4 py-2 rounded-xl border border-border-neon text-xs font-semibold text-text-mid hover:text-text-hi cursor-pointer"
                 >
                   Batal
                 </button>
                 <button
                   type="button"
-                  disabled={isDeleting}
                   onClick={async () => {
-                    if (!canDelete || isDeleting) return;
-                    setIsDeleting(true);
-                    try {
-                      await amdTreatmentService.delete(deleteTarget.id);
-                      setDeleteTarget(null);
-                    } catch (err) {
-                      handleGlobalError(err, 'Hapus Data Treatment AAT');
-                      setDeleteTarget(null);
-                    } finally {
-                      setIsDeleting(false);
-                    }
+                    await amdTreatmentService.delete(deleteTarget.id);
+                    setDeleteTarget(null);
                   }}
-                  className="neon-btn-danger px-4 py-2 rounded-xl text-xs cursor-pointer disabled:opacity-50"
+                  className="neon-btn-danger px-4 py-2 rounded-xl text-xs cursor-pointer"
                 >
-                  {isDeleting ? 'Menghapus...' : 'Hapus'}
+                  Hapus
                 </button>
               </div>
             </div>

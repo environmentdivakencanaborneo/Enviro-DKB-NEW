@@ -3,10 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-async function getExcelJS() {
-  const mod = await import('exceljs');
-  return mod.default;
-}
+import ExcelJS from 'exceljs';
 import {
   WastewaterData,
   RainfallData,
@@ -38,7 +35,6 @@ import { formatWasteSource } from '../constants/wasteSources';
 import { todayLocalISO } from '../utils/dateUtils';
 import { formatConservationStatus } from '../data/regulations';
 import { parseStrictNumber } from '../utils/waterQualityEval';
-import type { ReconciliationRow } from '../utils/roleReconciliation';
 
 // Helper format angka rupiah
 function formatIDR(num: number): string {
@@ -526,8 +522,7 @@ export interface ExportPayload {
   ghgActivities?: GhgActivityData[];
 }
 
-export async function exportAllDataToXLSX(payload: ExportPayload, companyName?: string): Promise<void> {
-  const ExcelJS = await getExcelJS();
+export function exportAllDataToXLSX(payload: ExportPayload, companyName?: string): void {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'PT Diva Kencana Borneo';
   wb.lastModifiedBy = 'DEM System';
@@ -613,13 +608,13 @@ export async function exportAllDataToXLSX(payload: ExportPayload, companyName?: 
   const safeCompany = (companyName || 'DEM_System').replace(/[^a-zA-Z0-9]/g, '_');
   const fileName = `${safeCompany}_DataMentah_${dateStr}.xlsx`;
 
-  const buffer = await wb.xlsx.writeBuffer();
-  triggerDownload(buffer, fileName);
+  wb.xlsx.writeBuffer().then(buffer => {
+    triggerDownload(buffer, fileName);
+  });
 }
 
-export async function exportToExcel(data: any[], fileName: string): Promise<void> {
+export function exportToExcel(data: any[], fileName: string): void {
   if (!data || data.length === 0) return;
-  const ExcelJS = await getExcelJS();
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Data');
   const headers = Object.keys(data[0]);
@@ -642,15 +637,16 @@ export async function exportToExcel(data: any[], fileName: string): Promise<void
   data.forEach(r => ws.addRow(r));
 
   const outFileName = `${fileName}_${todayLocalISO()}.xlsx`;
-  const buffer = await wb.xlsx.writeBuffer();
-  triggerDownload(buffer, outFileName);
+  wb.xlsx.writeBuffer().then(buffer => {
+    triggerDownload(buffer, outFileName);
+  });
 }
 
 /**
  * Export Rekap Harian Bulanan Pemantauan Air Limbah ke XLSX
  * Format kolom sesuai lampiran dokumen bukti bulanan dengan baris ringkasan di bawah.
  */
-export async function exportMonthlyWastewaterRecapToXLSX(
+export function exportMonthlyWastewaterRecapToXLSX(
   locationCode: string,
   locationName: string,
   period: string, // YYYY-MM
@@ -670,8 +666,7 @@ export async function exportMonthlyWastewaterRecapToXLSX(
     dailyDocumentNo?: string | null;
   }[],
   stats: Record<'ph' | 'tss' | 'debit' | 'fe' | 'mn', { min: number | null; avg: number | null; max: number | null }>
-): Promise<void> {
-  const ExcelJS = await getExcelJS();
+): void {
   const wb = new ExcelJS.Workbook();
   const ws = wb.addWorksheet('Rekap Harian');
 
@@ -782,71 +777,7 @@ export async function exportMonthlyWastewaterRecapToXLSX(
   addSummaryRow('Maksimum Bulan Ini', 'max');
 
   const fileName = `Rekap_Evidence_AirLimbah_${locationCode}_${period}.xlsx`;
-  const buffer = await wb.xlsx.writeBuffer();
-  triggerDownload(buffer, fileName);
-}
-
-/**
- * Export tabel Rekonsiliasi Peran (/users vs /roles) ke XLSX (K-03).
- */
-export async function exportRoleReconciliationToXLSX(rows: ReconciliationRow[]): Promise<void> {
-  const ExcelJS = await getExcelJS();
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet('Rekonsiliasi Peran');
-
-  ws.columns = [
-    { header: 'Nama', key: 'fullName', width: 26 },
-    { header: 'Email', key: 'email', width: 32 },
-    { header: 'Status Akun', key: 'status', width: 18 },
-    { header: 'users.role', key: 'usersRole', width: 24 },
-    { header: 'roles.level', key: 'rolesLevel', width: 24 },
-    { header: 'Kategori Temuan', key: 'findingLabel', width: 46 },
-    { header: 'Prioritas', key: 'severity', width: 14 },
-  ];
-
-  const headerRow = ws.getRow(1);
-  headerRow.font = { bold: true, color: { argb: 'FFFFFFFF' } };
-  headerRow.fill = {
-    type: 'pattern',
-    pattern: 'solid',
-    fgColor: { argb: 'FF1E4D2B' },
-  };
-  headerRow.alignment = { vertical: 'middle', horizontal: 'center' };
-  headerRow.height = 24;
-
-  if (!rows || rows.length === 0) {
-    ws.addRow({
-      fullName: 'Tidak ada data rekonsiliasi.',
-    });
-  } else {
-    rows.forEach((r) => {
-      const added = ws.addRow({
-        fullName: r.fullName || '-',
-        email: r.email || '-',
-        status: r.status || '-',
-        usersRole: r.usersRole ?? '(kosong)',
-        rolesLevel: r.rolesLevel ?? '(tidak ada)',
-        findingLabel: r.findingLabel,
-        severity: r.severity.toUpperCase(),
-      });
-
-      if (r.findingCode === 'C_HIGH_RISK') {
-        added.fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: 'FFFEE2E2' },
-        };
-      } else if (r.findingCode === 'A_ACTIVE_NO_ROLE' || r.findingCode === 'B_ROLE_MISMATCH') {
-        added.fill = {
-          type: 'pattern',
-          pattern: 'solid',
-          fgColor: { argb: 'FFFEF3C7' },
-        };
-      }
-    });
-  }
-
-  const fileName = `Rekonsiliasi_Peran_${todayLocalISO()}.xlsx`;
-  const buffer = await wb.xlsx.writeBuffer();
-  triggerDownload(buffer, fileName);
+  wb.xlsx.writeBuffer().then((buffer) => {
+    triggerDownload(buffer, fileName);
+  });
 }

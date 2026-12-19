@@ -3,43 +3,69 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-export type {
-  ComplianceConclusion,
-  LegacyWaterStatus,
-  MissingParamReasonCode,
-  MissingParamReason,
-  EvaluationHistoryEntry,
-  WastewaterData,
-  SurfaceWaterData,
-  DomesticComplianceStatus,
-  DomesticWastewaterData,
-  WqLocation,
-  StandardMedia,
-  StandardVerificationStatus,
-  StandardEffectiveStatus,
-  StandardRevisionEntry,
-  EnvironmentalStandard,
-  InternalThresholdsConfig,
-  EvidenceStatus,
-  EvidenceSignature,
-  EvidenceParamEvalStatus,
-  EvidenceParamResult,
-  DailyEvidenceSnapshot,
-  MonthlyParamStat,
-  MonthlyDayItem,
-  MonthlyEvidenceSnapshot,
-  RevisionHistoryItem,
-  EvidenceReport,
-  EvidenceVerification,
-} from '../shared/waterTypes';
+export type ComplianceConclusion =
+  | 'MEMENUHI'
+  | 'TIDAK MEMENUHI'
+  | 'DATA TIDAK LENGKAP'
+  | 'BELUM DIEVALUASI'
+  | 'TIDAK BERLAKU';
+
+export type LegacyWaterStatus =
+  | 'Safe'
+  | 'Warning'
+  | 'Exceeded'
+  | 'Incomplete'
+  | 'Unevaluated'
+  | 'NotApplicable';
+
+export interface WastewaterData {
+  id: string;
+  date: string;
+  location: string;
+  officer: string;
+  ph: number;       // Baku mutu dinamis dari Master Standar (tidak hardcoded)
+  tss: number;      // Baku mutu dinamis dari Master Standar (SK Pertek PT DKB)
+  debit: number;    // Debit keluaran, presisi hingga 3 desimal
+  fe: number;       // Besi (Fe)
+  mn: number;       // Mangan (Mn)
+  status: LegacyWaterStatus;
+  evaluationStatus?: ComplianceConclusion;
+  evaluationReason?: string;
+  unitMap?: Record<string, string>;
+  monitoringType?: 'Harian' | 'Bulanan';
+  sampleTime?: string;                 // 'HH:mm' waktu lokal
+  weather?: 'Cerah' | 'Berawan' | 'Hujan Ringan' | 'Hujan Lebat';
+  wastewaterSource?: string;           // contoh 'Settling Pond Outlet'
+  locationCode?: string;               // contoh 'KPL-01'
+  hasPhoto?: boolean;
+  standardId?: string;
+  standardBasis?: string;
+  standardSnapshot?: Record<string, any>;
+  correctionReason?: string;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+export interface WqLocation {
+  id: string;
+  code: string;
+  name: string;
+  defaultSource: string;
+  docSuffix?: string;
+  kelasAir?: 'I' | 'II' | 'III' | 'IV';
+  isActive: boolean;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
 
 export interface WastewaterPhoto {
   id: string;
   wastewaterId: string;
-  dataUrl?: string;
-  storagePath?: string;
-  downloadUrl?: string;
-  sha256?: string;
+  dataUrl: string;
   mimeType: 'image/jpeg';
   width: number;
   height: number;
@@ -47,6 +73,34 @@ export interface WastewaterPhoto {
   takenAt: string;
   createdBy: string;
   createdAt?: any;
+}
+
+export interface SurfaceWaterData {
+  id: string;
+  date: string;
+  location: string;
+  officer: string;
+  ph: number;       // Baku mutu dinamis PP 22/2021
+  tss: number;
+  doVal: number;
+  bod: number;
+  cod: number;
+  fe: number;       // Besi terlarut (verifikasi terhadap SK/Lampiran VI)
+  mn: number;       // Mangan terlarut (verifikasi terhadap SK/Lampiran VI)
+  status: LegacyWaterStatus;
+  evaluationStatus?: ComplianceConclusion;
+  evaluationReason?: string;
+  unitMap?: Record<string, string>;
+  monitoringType?: 'Harian' | 'Bulanan';
+  kelasAir?: 'I' | 'II' | 'III' | 'IV';
+  standardId?: string;
+  standardBasis?: string;
+  standardSnapshot?: Record<string, any>;
+  correctionReason?: string;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
 }
 
 export interface RainfallData {
@@ -125,7 +179,7 @@ export interface ReclamationGuarantee {
   id: string;
   guaranteeNo: string;
   periodYear?: number;
-  guaranteeType: string;
+  guaranteeType: 'Bank Guarantee' | 'Time Deposit' | 'Environmental Bond';
   bankType?: 'Bank Pemerintah' | 'Lainnya';
   guaranteeCategory?: 'Jaminan Reklamasi' | 'Jaminan Pascatambang';
   value: number;
@@ -134,128 +188,14 @@ export interface ReclamationGuarantee {
   dueDate: string;
   status: 'Active' | 'Renewal Needed' | 'Claimed' | 'Released';
   docUrl?: string;
-  releaseRequestedAt?: string | null;
-  releaseApprovedAmount?: number | null;
-  releaseApprovedAt?: string | null;
-  releaseDocNo?: string | null;
-}
-
-export interface GuaranteeTypesMaster {
-  id?: string;
-  types: string[];
-  notes?: string;
-  updatedAt?: any;
-  updatedBy?: string;
-}
-
-export interface GuaranteeObligation {
-  id: string;
-  year: number;
-  category: 'Jaminan Reklamasi' | 'Jaminan Pascatambang';
-  requiredAmount: number;
-  decreeNo: string;
-  decreeDate?: string | null;
-  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
-  notes?: string | null;
-  createdAt?: any;
-  createdBy?: string;
-  updatedAt?: any;
-  updatedBy?: string;
-}
-
-export interface ReclamationCriterionItem {
-  id: string;
-  category: string;
-  indicator: string;
-  weightPct: number | null;
-  measurementMethod?: string;
-  legalBasis?: string;
-  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
-  notes?: string;
-}
-
-export interface ReclamationCriteriaMaster {
-  id?: string;
-  regulationBasis: string;
-  criteria: ReclamationCriterionItem[];
-  updatedAt?: any;
-  updatedBy?: string;
-}
-
-export interface ReclamationAssessmentScore {
-  criterionId: string;
-  label: string;
-  scorePct: number | null;
-  weightPct: number | null;
-  notes?: string;
-}
-
-export interface ReclamationAssessment {
-  id: string;
-  planId?: string | null;
-  blockName: string;
-  assessmentDate: string;
-  assessor: string;
-  areaHa: number;
-  plantedCount: number;
-  aliveCount: number;
-  survivalPct: number | null;
-  densityPerHa: number | null;
-  criteriaScores: ReclamationAssessmentScore[];
-  totalWeightedScore: number | null;
-  evaluationStatus: 'DINILAI' | 'BELUM DIEVALUASI';
-  status?: 'Draft' | 'Final';
-  evidenceUrl?: string | null;
-  notes?: string | null;
-  createdAt?: any;
-  createdBy?: string;
-  updatedAt?: any;
-  updatedBy?: string;
-}
-
-export type WasteUnit = 'kg' | 'm3' | 'drum' | 'liter';
-
-export interface WasteStorageRule {
-  id: string;
-  wasteCode: string;
-  wasteName: string;
-  category: 'Kategori 1' | 'Kategori 2';
-  sourceType: 'Sumber tidak spesifik' | 'Sumber spesifik umum' | 'Sumber spesifik khusus';
-  generationBand: '>= 50 kg/hari' | '< 50 kg/hari';
-  maxStorageDays: number | null;
-  legalBasis: string;
-  rintekNo?: string | null;
-  effectiveFrom?: string | null;
-  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
-  notes?: string | null;
-  createdAt?: any;
-  createdBy?: string;
-  updatedAt?: any;
-  updatedBy?: string;
-}
-
-export interface TpsLocation {
-  id: string;
-  name: string;
-  rintekNo?: string | null;
-  capacity: number | null;
-  unit: WasteUnit;
-  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
-  notes?: string | null;
-  createdAt?: any;
-  createdBy?: string;
-  updatedAt?: any;
-  updatedBy?: string;
 }
 
 export interface WasteIn {
   id: string;
   dateIn: string;
-  generatedDate?: string;
   wasteType: string;
   source: string;
   weightKg: number;
-  unit?: WasteUnit;
   characteristic: 'Flammable' | 'Toxic' | 'Corrosive' | 'Reactive' | 'Infectious';
   code: string; // Lampiran IX PP No. 22 Tahun 2021 jo. Permen LHK No. 6 Tahun 2021
   tpsLocation: string;
@@ -272,7 +212,6 @@ export interface WasteOut {
   dateOut: string;
   wasteType: string;
   weightKg: number;
-  unit?: WasteUnit;
   destination: string;
   transporter: string;
   manifestNo: string;
@@ -292,22 +231,18 @@ export interface BatchWarning {
   daysRemaining: number;
   maxStorageDays: number;
   entryDate: string;
-  generatedDate?: string;
-  ageOrigin?: 'generatedDate' | 'dateInFallback';
   verificationStatus?: 'Terverifikasi' | 'PERLU VERIFIKASI';
 }
 
 export interface WasteStock {
   wasteType: string;
   code: string;
-  unit?: WasteUnit;
   totalIn: number;
   totalOut: number;
   currentStock: number;
   earliestDateIn: string | null;
   daysInTps: number;
   maxStorageDays: number;
-  avgDaily30d?: number;
   storageBasis?: string;
   verificationStatus?: 'Terverifikasi' | 'PERLU VERIFIKASI';
   batchWarnings?: BatchWarning[];
@@ -324,12 +259,10 @@ export interface WasteBatchAllocation {
 export interface WasteInLedgerInfo {
   weightUsed: number;
   weightRemaining: number;
-  unit?: WasteUnit;
   status: 'Tersedia' | 'Sebagian Keluar' | 'Habis';
   daysInTps: number;
   daysRemaining: number;
   maxStorageDays: number;
-  ageOrigin?: 'generatedDate' | 'dateInFallback';
   verificationStatus?: 'Terverifikasi' | 'PERLU VERIFIKASI';
 }
 
@@ -394,23 +327,10 @@ export interface AlertNotification {
   clearedBy?: string[]; // track users who have read system notifications
 }
 
-export type FirestoreTimestampValue =
-  | string
-  | Date
-  | {
-      toDate?: () => Date;
-      toMillis?: () => number;
-      seconds?: number;
-      _seconds?: number;
-      nanoseconds?: number;
-      _nanoseconds?: number;
-    };
-
 export interface UserProfile {
   uid?: string;
   name: string;
   fullName?: string;
-  displayName?: string;
   email: string;
   company?: string;
   phone?: string;
@@ -423,20 +343,19 @@ export interface UserProfile {
   role: string;
   isApproved?: boolean;
   emailVerified?: boolean;
-  createdAt?: FirestoreTimestampValue | null;
-  updatedAt?: FirestoreTimestampValue | null;
-  lastLogin?: FirestoreTimestampValue | null;
+  createdAt?: string;
+  updatedAt?: string;
+  lastLogin?: string | null;
   loginCount?: number;
   approvedBy?: string | null;
-  approvedAt?: FirestoreTimestampValue | null;
+  approvedAt?: string | null;
   rejectedBy?: string | null;
-  rejectedAt?: FirestoreTimestampValue | null;
+  rejectedAt?: string | null;
   rejectReason?: string | null;
   isActive?: boolean;
   deleted?: boolean;
-  deletedAt?: FirestoreTimestampValue | null;
+  deletedAt?: string | null;
   deletedBy?: string | null;
-  claimsUpdatedAt?: FirestoreTimestampValue | null;
 }
 
 export interface PermissionMatrixItem {
@@ -625,7 +544,167 @@ export interface RegulatoryWatchData {
   updatedBy?: string;
 }
 
-// Evidence types re-exported from ../shared/waterTypes above
+// ============================================================================
+// EVIDENCE HARIAN & BULANAN PEMANTAUAN AIR LIMBAH
+// ============================================================================
+
+export type EvidenceStatus = 'Draft' | 'Disiapkan' | 'Diperiksa' | 'Disetujui' | 'Dibatalkan';
+
+export interface EvidenceSignature {
+  uid: string;
+  email: string;
+  name: string;
+  position: string;
+  signedAt: string;
+  signatureDataUrl: string;
+}
+
+export type EvidenceParamEvalStatus =
+  | 'memenuhi'
+  | 'mendekati'
+  | 'tidak_memenuhi'
+  | 'dipantau'
+  | 'data_tidak_lengkap'
+  | 'belum_dievaluasi'
+  | 'tidak_berlaku';
+
+export interface EvidenceParamResult {
+  key: string;
+  label: string;
+  unit: string;
+  value: number | null;
+  display: string;
+  limitDisplay: string;
+  status: EvidenceParamEvalStatus;
+  note?: string;
+  basisRegulasi?: string;
+}
+
+export interface DailyEvidenceSnapshot {
+  recordId: string;
+  date: string;
+  locationCode: string;
+  locationName: string;
+  locationFullName: string;
+  officer: string;
+  sampleTime?: string;
+  weather?: string;
+  wastewaterSource?: string;
+  monitoringType: string;
+  params: EvidenceParamResult[];
+  overall: ComplianceConclusion;
+  failedParams: string[];
+  incompleteParams?: string[];
+  unverifiedParams?: string[];
+  conclusionText: string;
+  followUpAction?: string;
+  hasPhoto: boolean;
+  photoTakenAt?: string;
+  photoDimensions?: string;
+  photoMimeType?: string;
+  standardsBasis: string;
+}
+
+export interface MonthlyParamStat {
+  min: number | null;
+  avg: number | null;
+  max: number | null;
+  status: EvidenceParamEvalStatus;
+  exceedDays: number;
+}
+
+export interface MonthlyDayItem {
+  date: string;
+  dayNumber: number;
+  sampleTime?: string | null;
+  officer?: string | null;
+  weather?: string | null;
+  ph: number | null;
+  tss: number | null;
+  debit: number | null;
+  fe: number | null;
+  mn: number | null;
+  status:
+    | 'memenuhi'
+    | 'tidak_memenuhi'
+    | 'data_tidak_lengkap'
+    | 'belum_dievaluasi'
+    | 'tidak_berlaku'
+    | 'tanpa_data';
+  duplicateCount: number;
+  dailyDocumentNo?: string | null;
+}
+
+export interface MonthlyEvidenceSnapshot {
+  documentNo: string;
+  period: string; // YYYY-MM
+  periodLabel: string; // e.g. "Juli 2026"
+  locationCode: string;
+  locationName: string;
+  docSuffix?: string | null;
+  daysInMonth: number;
+  samplingDays: number;
+  passDays: number;
+  failDays: number;
+  incompleteDays?: number;
+  unevaluatedDays?: number;
+  compliancePct: number | null;
+  completenessPct: number;
+  overall: ComplianceConclusion | 'BELUM ADA DATA';
+  stats: Record<'ph'|'tss'|'debit'|'fe'|'mn', MonthlyParamStat>;
+  days: MonthlyDayItem[];
+  missingDays: string[];
+  failedParamKeys: string[];
+  conclusionText: string;
+  standardsBasis: string;
+}
+
+export interface RevisionHistoryItem {
+  revision: number;
+  revisedAt: string;
+  revisedBy: string;
+  reason?: string;
+  previousHash: string;
+}
+
+export interface EvidenceReport {
+  id: string; // WQD-${kodeTitik}-${YYYYMMDD} or WQM-${kodeTitik}-${YYYYMM}
+  type: 'daily' | 'monthly';
+  documentNo: string | null;
+  revision: number;
+  period: string; // YYYY-MM
+  locationCode: string;
+  wastewaterId?: string;
+  date?: string; // YYYY-MM-DD
+  status: EvidenceStatus;
+  snapshot: DailyEvidenceSnapshot | MonthlyEvidenceSnapshot;
+  snapshotHash: string;
+  signatures: {
+    prepared?: EvidenceSignature;
+    reviewed?: EvidenceSignature;
+    approved?: EvidenceSignature;
+  };
+  issuedAt?: string | null;
+  verifyToken?: string;
+  revisionHistory?: RevisionHistoryItem[];
+  followUpAction?: string;
+  cancellationReason?: string;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+export interface EvidenceVerification {
+  documentNo: string;
+  type: 'daily' | 'monthly';
+  period: string;
+  locationCode: string;
+  issuedAt: string;
+  status: EvidenceStatus;
+  overall: ComplianceConclusion | 'BELUM ADA DATA';
+  hashPrefix: string;
+}
 
 export interface UserSignature {
   uid: string;
@@ -764,7 +843,70 @@ export interface ProperRkabData {
   updatedBy?: string;
 }
 
-// Master Baku Mutu & InternalThresholdsConfig re-exported from ../shared/waterTypes above
+// ============================================================================
+// MASTER DATA BAKU MUTU, AMBANG INTERNAL & KRITERIA PROPER (FASE 2)
+// ============================================================================
+
+export type StandardMedia =
+  | 'air_limbah'
+  | 'air_limbah_domestik'
+  | 'air_permukaan'
+  | 'udara'
+  | 'kebisingan'
+  | 'lainnya';
+export type StandardVerificationStatus = 'Terverifikasi' | 'Perlu verifikasi';
+export type StandardEffectiveStatus =
+  | 'DRAFT'
+  | 'MENUNGGU VERIFIKASI'
+  | 'BERLAKU'
+  | 'DIUBAH'
+  | 'DICABUT';
+
+export interface StandardRevisionEntry {
+  revision: number;
+  revisedAt: string;
+  revisedBy: string;
+  reason?: string;
+  previousSnapshot: Partial<EnvironmentalStandard>;
+}
+
+export interface EnvironmentalStandard {
+  id: string;
+  media: StandardMedia;
+  parameterKey: string;
+  parameterLabel: string;
+  unit: string;
+  minLimit?: number | null;
+  maxLimit?: number | null;
+  basisRegulasi: string;
+  approvalDocNo?: string;
+  decreeDate?: string;
+  effectiveFrom?: string;
+  effectiveTo?: string | null;
+  sourceDocument?: string;
+  sourceUrl?: string;
+  locationCode?: string;
+  kelasAir?: 'I' | 'II' | 'III' | 'IV';
+  isActive: boolean;
+  applicable?: boolean;
+  verificationStatus: StandardVerificationStatus;
+  effectiveStatus?: StandardEffectiveStatus;
+  notes?: string;
+  revisionHistory?: StandardRevisionEntry[];
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
+
+export interface InternalThresholdsConfig {
+  id?: string;
+  warningRatio: number;         // default 0.85 (85% dari batas atas — ambang peringatan internal)
+  phMargin: number;             // default 0.3 (margin pH mendekati batas — ambang peringatan internal)
+  solidWasteTargetPct: number;  // default 30 (target pemilahan/olah internal mengacu arah Jakstranas)
+  updatedAt?: any;
+  updatedBy?: string;
+}
 
 export interface ProperCriteriaItem {
   id: string;
@@ -873,7 +1015,41 @@ export interface ExternalSupervisionData {
   updatedBy?: string;
 }
 
-// DomesticWastewaterData re-exported from ../shared/waterTypes above
+export interface DomesticWastewaterData {
+  id: string;
+  date: string;
+  facilityName: string; // Camp / Mess / Kantor / Workshop IPAL
+  locationCode?: string;
+  ph: number;
+  bod: number;
+  cod: number;
+  tss: number;
+  oilGrease: number; // Minyak & Lemak
+  ammonia: number;   // Amonia (NH3-N)
+  totalColiform: number;
+  debitM3Day: number;
+  complianceStatus:
+    | 'Memenuhi'
+    | 'Warning'
+    | 'Tidak Memenuhi'
+    | 'Belum Ada Baku Mutu'
+    | 'Data Tidak Lengkap'
+    | 'Belum Dievaluasi'
+    | 'Tidak Berlaku';
+  evaluationStatus?: ComplianceConclusion;
+  evaluationReason?: string;
+  unitMap?: Record<string, string>;
+  standardId?: string;
+  standardBasis?: string;
+  standardSnapshot?: Record<string, any> | null;
+  correctionReason?: string;
+  officer: string;
+  notes?: string;
+  createdAt?: any;
+  createdBy?: string;
+  updatedAt?: any;
+  updatedBy?: string;
+}
 
 export type GhgActivityCategory =
   | 'Solar Alat Berat & Hauling'
@@ -883,42 +1059,18 @@ export type GhgActivityCategory =
   | 'Perubahan Lahan Terbuka'
   | 'Lainnya';
 
-export type GhgGwpSetId = 'IPCC_AR5' | 'IPCC_AR6' | 'CUSTOM';
-
-export interface GhgGwpSetEntry {
-  id: GhgGwpSetId;
-  label: string;
-  co2Gwp: number | null;
-  ch4Gwp: number | null;
-  n2oGwp: number | null;
-  referenceSource: string;
-  verificationStatus: 'Terverifikasi' | 'Perlu verifikasi';
-}
-
-export interface GhgGwpSetsMaster {
-  id?: string;
-  sets: GhgGwpSetEntry[];
-  updatedAt?: any;
-  updatedBy?: string;
-}
-
 export interface GhgEmissionFactorData {
   id: string;
   activityCategory: GhgActivityCategory;
   factorName: string;
   unit: string; // cth: "Liter", "kWh", "kg", "Ha"
   factorKgCo2ePerUnit: number;
-  co2KgPerUnit?: number | null;
-  ch4KgPerUnit?: number | null;
-  n2oKgPerUnit?: number | null;
-  gwpSet?: GhgGwpSetId | null;
-  factorSource?: string | null;
   gasScope: 'Scope 1 (Emisi Langsung)' | 'Scope 2 (Energi Tidak Langsung)' | 'Scope 3 / Lahan';
   referenceSource: string; // Wajib diisi pengguna (IPCC / KLH/BPLH / ESDM)
   effectiveYear: number;
-  gwpReference?: string | null;
+  gwpReference?: string;
   verificationStatus?: 'Terverifikasi' | 'PERLU VERIFIKASI';
-  notes?: string | null;
+  notes?: string;
   createdAt?: any;
   createdBy?: string;
   updatedAt?: any;
@@ -934,22 +1086,15 @@ export interface GhgActivityData {
   sourceLocation: string;
   quantity: number;
   unit: string;
-  factorId?: string | null;
-  factorNameSnapshot?: string | null;
+  factorId?: string;
+  factorNameSnapshot?: string;
   factorValueSnapshot?: number | null;
-  referenceSourceSnapshot?: string | null;
-  gasScopeSnapshot?: string | null;
-  categorySnapshot?: string | null;
-  unitSnapshot?: string | null;
+  referenceSourceSnapshot?: string;
+  gasScopeSnapshot?: string;
+  categorySnapshot?: string;
+  unitSnapshot?: string;
   effectiveYearSnapshot?: number | null;
-  gwpSnapshot?: string | null;
-  gwpSetSnapshot?: Record<string, any> | null;
-  co2Kg?: number | null;
-  ch4Kg?: number | null;
-  n2oKg?: number | null;
-  co2eFromCo2T?: number | null;
-  co2eFromCh4T?: number | null;
-  co2eFromN2oT?: number | null;
+  gwpSnapshot?: string;
   verificationStatusSnapshot?: 'Terverifikasi' | 'PERLU VERIFIKASI';
   calculationStatus?: 'TERHITUNG' | 'BELUM TERHITUNG' | 'PERLU VERIFIKASI';
   calculationNote?: string;
@@ -962,8 +1107,6 @@ export interface GhgActivityData {
   updatedAt?: any;
   updatedBy?: string;
 }
-
-export type PermissionMatrixMap = Record<string, Record<string, boolean>>;
 
 export type AuditActionType =
   | 'insert'
@@ -996,7 +1139,6 @@ export interface AuditLogEntry {
   afterData?: Record<string, any> | null;
   correctionReason?: string | null;
   status: 'SUCCESS' | 'FAILED';
-  source?: 'client' | 'server';
 }
 
 export interface AuditWriteResult {

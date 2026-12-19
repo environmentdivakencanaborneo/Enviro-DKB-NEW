@@ -28,8 +28,6 @@ interface DocumentsViewProps {
   onDeleteEvent: (id: string) => void;
   canEdit?: boolean;
   canDelete?: boolean;
-  canEditEvents?: boolean;
-  canDeleteEvents?: boolean;
   onUnauthorizedAction: (action: string) => void;
 }
 
@@ -44,13 +42,9 @@ export default function DocumentsView({
   onDeleteEvent,
   canEdit = false,
   canDelete,
-  canEditEvents,
-  canDeleteEvents,
   onUnauthorizedAction
 }: DocumentsViewProps) {
   const allowedDelete = canDelete ?? false;
-  const allowedEditEvents = canEditEvents ?? canEdit;
-  const allowedDeleteEvents = canDeleteEvents ?? allowedDelete;
   const [activeTab, setActiveTab] = useState<'documents' | 'calendar'>('documents');
   const [searchQuery, setSearchQuery] = useState('');
   
@@ -75,10 +69,6 @@ export default function DocumentsView({
   const [eventDate, setEventDate] = useState('');
   const [eventDesc, setEventDesc] = useState('');
   const [eventType, setEventType] = useState('Reporting');
-  const [docFormError, setDocFormError] = useState<string | null>(null);
-  const [eventFormError, setEventFormError] = useState<string | null>(null);
-  const [isSaving, setIsSaving] = useState(false);
-  const [isDeleting, setIsDeleting] = useState(false);
 
   const [deleteConfirm, setDeleteConfirm] = useState<{id: string, type: 'document'|'event', message: string} | null>(null);
 
@@ -96,50 +86,14 @@ export default function DocumentsView({
       onUnauthorizedAction(editingId ? "Ubah Dokumen AMDAL/RKL-RPL" : "Unggah Dokumen AMDAL/RKL-RPL");
       return;
     }
-    if (isSaving) return;
-    setDocFormError(null);
-
-    if (name.trim().length < 3) {
-      setDocFormError('Nama izin / persetujuan wajib diisi minimal 3 karakter.');
-      return;
-    }
-    if (!docNo.trim()) {
-      setDocFormError('Nomor SK wajib diisi.');
-      return;
-    }
-    if (pic.trim().length < 2) {
-      setDocFormError('PIC pemenuhan wajib diisi minimal 2 karakter.');
-      return;
-    }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(issuedDate)) {
-      setDocFormError('Tanggal terbit wajib diisi dengan format YYYY-MM-DD.');
-      return;
-    }
-    if (expiryDate && !/^\d{4}-\d{2}-\d{2}$/.test(expiryDate)) {
-      setDocFormError('Tanggal masa berlaku wajib berformat YYYY-MM-DD.');
-      return;
-    }
-    const trimmedUrl = documentUrl.trim();
-    if (trimmedUrl && !/^https?:\/\/\S+/i.test(trimmedUrl)) {
-      setDocFormError('Tautan dokumen harus berupa URL valid (diawali http:// atau https://).');
-      return;
-    }
-
     const item = {
-      name: name.trim(),
-      type,
-      docNo: docNo.trim(),
-      issuer: issuer.trim(),
-      issuedDate,
+      name, type, docNo, issuer, issuedDate,
       expiryDate: expiryDate || 'N/A',
-      obligations: obligations.trim(),
-      documentUrl: trimmedUrl,
-      pic: pic.trim(),
+      obligations, documentUrl, pic,
       status: computeDocumentStatus(expiryDate || 'N/A')
     };
     
     try {
-      setIsSaving(true);
       if (editingId && onUpdateDocument) {
         await onUpdateDocument(editingId, item);
       } else {
@@ -147,47 +101,28 @@ export default function DocumentsView({
       }
       setFormOpen(false);
       setEditingId(null);
-    } catch (err: any) {
-      setDocFormError(err?.message || 'Gagal menyimpan registrasi izin.');
-    } finally {
-      setIsSaving(false);
+    } catch {
+      // Formulir dibiarkan terbuka agar isian pengguna tidak hilang.
+      // Pesan galat sudah ditampilkan oleh handleGlobalError di App.tsx.
     }
   };
 
   const handleSaveEvent = async () => {
-    if (!allowedEditEvents) return onUnauthorizedAction("Tambah Kegiatan Agenda Kepatuhan");
-    if (isSaving) return;
-    setEventFormError(null);
-
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
-      setEventFormError('Tanggal agenda wajib diisi dengan format YYYY-MM-DD.');
-      return;
-    }
-    if (eventTitle.trim().length < 3) {
-      setEventFormError('Judul kegiatan wajib diisi minimal 3 karakter.');
-      return;
-    }
-    if (eventDesc.trim().length < 3) {
-      setEventFormError('Deskripsi ringkas agenda wajib diisi minimal 3 karakter.');
-      return;
-    }
-
+    if (!canEdit) return onUnauthorizedAction("Tambah Kegiatan Agenda Kepatuhan");
     try {
-      setIsSaving(true);
       await onAddEvent({
         date: eventDate,
-        title: eventTitle.trim(),
+        title: eventTitle,
         type: eventType,
-        description: eventDesc.trim(),
+        description: eventDesc,
         status: 'Pending',
         progress: 0
       });
       setEventFormOpen(false);
       setEventTitle(''); setEventDate(''); setEventDesc('');
-    } catch (err: any) {
-      setEventFormError(err?.message || 'Gagal menyimpan agenda kepatuhan.');
-    } finally {
-      setIsSaving(false);
+    } catch {
+      // Formulir dibiarkan terbuka agar isian pengguna tidak hilang.
+      // Pesan galat sudah ditampilkan oleh handleGlobalError di App.tsx.
     }
   };
 
@@ -248,8 +183,7 @@ export default function DocumentsView({
             onClick={() => {
               if (!canEdit) return onUnauthorizedAction("Tambah Dokumen");
               setEditingId(null);
-              setDocFormError(null);
-              setName(''); setDocNo(''); setIssuer(''); setIssuedDate(todayLocalISO()); setObligations(''); setDocumentUrl(''); setPic(''); setExpiryDate('');
+              setName(''); setDocNo(''); setIssuer(''); setObligations(''); setDocumentUrl(''); setPic(''); setExpiryDate('');
               setFormOpen(true);
             }}
             className="w-full sm:w-auto px-5 py-2.5 neon-btn-primary text-xs flex items-center justify-center gap-2 cursor-pointer"
@@ -259,9 +193,7 @@ export default function DocumentsView({
         ) : (
           <button 
             onClick={() => {
-              if (!allowedEditEvents) return onUnauthorizedAction("Tambah Kegiatan");
-              setEventFormError(null);
-              setEventTitle(''); setEventDate(''); setEventDesc('');
+              if (!canEdit) return onUnauthorizedAction("Tambah Kegiatan");
               setEventFormOpen(true);
             }}
             className="w-full sm:w-auto px-5 py-2.5 neon-btn-primary text-xs flex items-center justify-center gap-2 cursor-pointer"
@@ -295,7 +227,7 @@ export default function DocumentsView({
                   <div className="flex flex-col lg:flex-row gap-5 justify-between">
                     <div className="flex-1 space-y-3.5">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <span className="px-2.5 py-0.5 rounded-full text-[10.5px] font-bold uppercase tracking-wider bg-bg-2 border border-border-subtle text-neon-cyan">
+                        <span className="px-2.5 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider bg-bg-2 border border-border-subtle text-neon-cyan">
                           {doc.type}
                         </span>
                         <StatusBadge status={docBadgeStatus} label={doc.status} size="xs" />
@@ -321,19 +253,19 @@ export default function DocumentsView({
                       
                       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pt-3.5 border-t border-border-subtle">
                         <div>
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider">Tgl Terbit</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider">Tgl Terbit</p>
                           <p className="text-xs font-mono tabular-nums font-semibold text-text-hi mt-1">{doc.issuedDate}</p>
                         </div>
                         <div>
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider">Berlaku S/D</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider">Berlaku S/D</p>
                           <p className={`text-xs font-mono tabular-nums font-semibold mt-1 ${isUrgent ? 'text-neon-red font-bold' : 'text-text-hi'}`}>{doc.expiryDate}</p>
                         </div>
                         <div>
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider">PIC Pemenuhan</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider">PIC Pemenuhan</p>
                           <p className="text-xs font-semibold text-text-hi mt-1">{doc.pic}</p>
                         </div>
                         <div>
-                          <p className="text-[10.5px] text-text-low font-bold uppercase tracking-wider">Dokumen Fisik</p>
+                          <p className="text-[9px] text-text-low font-bold uppercase tracking-wider">Dokumen Fisik</p>
                           {doc.documentUrl ? (
                             <a href={doc.documentUrl} target="_blank" rel="noreferrer" className="text-xs font-bold text-neon-cyan hover:underline flex items-center gap-1 mt-1">
                               <LinkIcon size={12}/> Lihat Dokumen →
@@ -349,7 +281,6 @@ export default function DocumentsView({
                       <button 
                         onClick={() => {
                           if (!canEdit) return onUnauthorizedAction("Edit Dokumen");
-                          setDocFormError(null);
                           setEditingId(doc.id);
                           setName(doc.name); setType(doc.type); setDocNo(doc.docNo); 
                           setIssuer(doc.issuer || ''); setIssuedDate(doc.issuedDate); 
@@ -401,11 +332,11 @@ export default function DocumentsView({
                  <div className="flex gap-4 items-center">
                    <div className="h-12 w-12 rounded-xl bg-bg-2 text-neon-cyan flex flex-col items-center justify-center shrink-0 border border-border-neon font-mono">
                      <span className="text-sm font-bold leading-tight tabular-nums">{new Date(ev.date).getDate()}</span>
-                     <span className="text-[10.5px] uppercase font-bold leading-none tracking-wide text-text-low">{new Date(ev.date).toLocaleString('id-ID', { month: 'short' })}</span>
+                     <span className="text-[9px] uppercase font-bold leading-none tracking-wide text-text-low">{new Date(ev.date).toLocaleString('id-ID', { month: 'short' })}</span>
                    </div>
                    <div>
                      <div className="flex items-center gap-2">
-                       <span className="text-[10.5px] font-bold uppercase bg-bg-2 text-neon-cyan border border-border-subtle px-2 py-0.5 rounded-full">{ev.type}</span>
+                       <span className="text-[9px] font-bold uppercase bg-bg-2 text-neon-cyan border border-border-subtle px-2 py-0.5 rounded-full">{ev.type}</span>
                        <StatusBadge
                          status={ev.status === 'Completed' ? 'Selesai' : 'Pending'}
                          label={ev.status === 'Completed' ? 'Selesai' : 'Pending'}
@@ -418,10 +349,10 @@ export default function DocumentsView({
                  </div>
                  <div className="flex gap-2">
                    {ev.status !== 'Completed' && (
-                     <button onClick={async () => { if (!allowedEditEvents) return onUnauthorizedAction("Perbarui Status Agenda"); try { await onUpdateEventStatus(ev.id, {status: 'Completed'}); } catch {} }} className="p-2.5 text-neon-green hover:bg-neon-green/10 rounded-xl transition-all cursor-pointer border border-transparent hover:border-neon-green/30" title="Tandai Selesai"><CheckSquare size={16}/></button>
+                     <button onClick={() => onUpdateEventStatus(ev.id, {status: 'Completed'})} className="p-2.5 text-neon-green hover:bg-neon-green/10 rounded-xl transition-all cursor-pointer border border-transparent hover:border-neon-green/30" title="Tandai Selesai"><CheckSquare size={16}/></button>
                    )}
                    <button onClick={() => {
-                     if (!allowedDeleteEvents) return onUnauthorizedAction("Hapus Agenda");
+                     if (!allowedDelete) return onUnauthorizedAction("Hapus Agenda");
                      setDeleteConfirm({id: ev.id, type: 'event', message: `Apakah Anda yakin ingin menghapus agenda "${ev.title}"?`});
                    }} className="p-2.5 text-neon-red hover:bg-neon-red/10 rounded-xl transition-all cursor-pointer border border-transparent hover:border-neon-red/30" title="Hapus Agenda"><Trash2 size={16}/></button>
                  </div>
@@ -444,11 +375,6 @@ export default function DocumentsView({
                 <button onClick={() => setFormOpen(false)} className="p-2 bg-bg-2 hover:bg-bg-1 border border-border-subtle rounded-full text-text-mid hover:text-text-hi cursor-pointer transition-colors"><X size={16}/></button>
               </div>
               <div className="p-6 overflow-y-auto space-y-5 text-left">
-                {docFormError && (
-                  <div className="p-3 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                    {docFormError}
-                  </div>
-                )}
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div>
                     <label className="block text-[10px] font-bold text-text-low mb-1.5 tracking-wider">NAMA IZIN / PERSETUJUAN <span className="text-neon-red">*</span></label>
@@ -499,8 +425,8 @@ export default function DocumentsView({
                 </div>
               </div>
               <div className="px-6 py-4 border-t border-border-subtle flex justify-end gap-2.5 shrink-0 bg-bg-1/70 rounded-b-[20px]">
-                <button onClick={() => { setFormOpen(false); setDocFormError(null); }} className="px-5 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi rounded-xl transition-all cursor-pointer">Batal</button>
-                <button onClick={handleSaveDoc} disabled={isSaving} className="px-5 py-2.5 text-xs font-bold neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer">{isSaving ? 'Menyimpan...' : 'Simpan Register'}</button>
+                <button onClick={() => setFormOpen(false)} className="px-5 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi rounded-xl transition-all cursor-pointer">Batal</button>
+                <button onClick={handleSaveDoc} disabled={name.trim().length < 3 || !docNo.trim() || pic.trim().length < 2} className="px-5 py-2.5 text-xs font-bold neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer">Simpan Register</button>
               </div>
             </div>
           </div>
@@ -518,23 +444,12 @@ export default function DocumentsView({
               </h3>
               <p className="text-xs text-text-mid mt-4 leading-relaxed">{deleteConfirm.message}</p>
               <div className="flex gap-2.5 justify-end mt-6">
-                <button disabled={isDeleting} onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer disabled:opacity-40">Batal</button>
-                <button disabled={isDeleting} onClick={async () => {
-                  const target = deleteConfirm;
-                  if (!target || isDeleting) return;
-                  if (target.type === 'document' && !allowedDelete) return onUnauthorizedAction("Hapus Dokumen");
-                  if (target.type === 'event' && !allowedDeleteEvents) return onUnauthorizedAction("Hapus Agenda");
-                  setIsDeleting(true);
-                  try {
-                    if (target.type === 'document') await onDeleteDocument(target.id);
-                    else await onDeleteEvent(target.id);
-                    setDeleteConfirm(null);
-                  } catch {
-                    // Ditangani oleh handleGlobalError
-                  } finally {
-                    setIsDeleting(false);
-                  }
-                }} className="px-4 py-2.5 text-xs font-bold neon-btn-danger disabled:opacity-40 rounded-xl cursor-pointer">{isDeleting ? 'Menghapus...' : 'Hapus Permanen'}</button>
+                <button onClick={() => setDeleteConfirm(null)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi bg-bg-2 border border-border-subtle rounded-xl transition-all cursor-pointer">Batal</button>
+                <button onClick={() => {
+                  if(deleteConfirm.type === 'document') onDeleteDocument(deleteConfirm.id);
+                  else onDeleteEvent(deleteConfirm.id);
+                  setDeleteConfirm(null);
+                }} className="px-4 py-2.5 text-xs font-bold neon-btn-danger rounded-xl cursor-pointer">Hapus Permanen</button>
               </div>
             </div>
           </div>
@@ -547,11 +462,6 @@ export default function DocumentsView({
           <div id="event-form-modal" className="fixed inset-0 bg-bg-0/75 backdrop-blur-md z-50 flex items-center justify-center p-4">
              <div className="glass-panel rounded-[20px] w-full max-w-sm p-6 text-left space-y-4 animate-fade-in">
                <h3 className="text-sm font-bold text-text-hi">Tambah Agenda Kepatuhan</h3>
-               {eventFormError && (
-                 <div className="p-2.5 rounded-xl bg-neon-red/15 border border-neon-red/35 text-xs text-neon-red font-medium">
-                   {eventFormError}
-                 </div>
-               )}
                <div>
                   <label className="block text-[10px] font-bold text-text-low mb-1.5 tracking-wider">TANGGAL AGENDA <span className="text-neon-red">*</span></label>
                   <input type="date" value={eventDate} onChange={e => setEventDate(e.target.value)} className="w-full p-2.5 text-sm font-mono" />
@@ -574,8 +484,8 @@ export default function DocumentsView({
                   <textarea value={eventDesc} onChange={e => setEventDesc(e.target.value)} className="w-full p-2.5 text-sm resize-none" rows={2} placeholder="Penjelasan singkat tugas agenda..." />
                </div>
                <div className="flex gap-2.5 justify-end mt-5 pt-3 border-t border-border-subtle">
-                 <button onClick={() => { setEventFormOpen(false); setEventFormError(null); }} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi rounded-xl transition-all cursor-pointer">Batal</button>
-                 <button onClick={handleSaveEvent} disabled={isSaving} className="px-5 py-2.5 text-xs font-bold neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer">{isSaving ? 'Menyimpan...' : 'Simpan Agenda'}</button>
+                 <button onClick={() => setEventFormOpen(false)} className="px-4 py-2.5 text-xs font-bold text-text-mid hover:text-text-hi rounded-xl transition-all cursor-pointer">Batal</button>
+                 <button onClick={handleSaveEvent} disabled={eventTitle.trim().length < 3 || !eventDate || eventDesc.trim().length < 3} className="px-5 py-2.5 text-xs font-bold neon-btn-primary disabled:opacity-40 rounded-xl cursor-pointer">Simpan Agenda</button>
                </div>
              </div>
           </div>
